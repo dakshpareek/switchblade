@@ -416,7 +416,8 @@ priv fn ctl_dispatch_live(
         ControlOp.Screenshot => {
             let path = json_trimmed(req, "path")
             if path.len() == 0 { return ctl_err_json("path is required") }
-            let private_mode = st.mode is ViewMode.Clipboard || st.mode is ViewMode.Contacts || st.mode is ViewMode.Translate || st.mode is ViewMode.Snippets || st.mode is ViewMode.Chat || st.mode is ViewMode.Schedule || st.mode is ViewMode.Storage
+            let private_mode = (st.mode is ViewMode.Windows && st.live.windows.cmd_tab_hold && st.overrides.window_switcher_appearance is WindowSwitcherAppearance.Previews)
+                || st.mode is ViewMode.Clipboard || st.mode is ViewMode.Contacts || st.mode is ViewMode.Translate || st.mode is ViewMode.Snippets || st.mode is ViewMode.Chat || st.mode is ViewMode.Schedule || st.mode is ViewMode.Storage
             if st.redacts_private() && (private_mode || root_has_contact(st) || root_has_clipboard(st) || root_has_snippet(st) || root_has_secret(st) || st.overlay.paste_deck.open || template_form_open(st) || root_has_staged_create_event(st) || st.overlay.dev_inspect.open) {
                 return ctl_err_json("privacy_gate: pass --allow-private or use --demo")
             }

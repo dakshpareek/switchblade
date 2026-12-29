@@ -45,6 +45,7 @@ pub struct CliOptions {
     pub proof_strip: bool = false
     /// `--headless-cmd-held`: render with ⌘ held on the first frame (demo or headless proofs only).
     pub proof_cmd_held: bool = false
+    pub proof_switcher: Option<WindowSwitcherAppearance> = .None
     /// `--accent copper`: draw with that accent preset (demo or headless proofs only).
     pub proof_accent: AccentPreset = AccentPreset.Sapphire
     /// `--icon vamp|velvet`: App icon finish (demo or headless proofs only).
@@ -146,6 +147,7 @@ proofs (synthetic data only):
                                speedtest-start, speedtest-running, speedtest-partial, speedtest-ookla or speedtest-failed;
                                over GIF, gif-empty, gif-long, gif-converting or gif-failed;
                                over Root with a crypto query, quote-mixed (BTC), quote-loading or quote-unavailable
+  --headless-switcher STYLE    show the held window switcher in demo: list, icons, previews
   --settings-tab SECTION       open Settings on a tab: general, search, appearance, hotkeys, clipboard,
                                extensions, opencode, permissions, updates, labs
   --settings-page NAME         open a Settings sub-view: ignored-apps, ignored-apps-empty,
@@ -192,12 +194,14 @@ pub enum CliProblem {
     UnknownFlag { flag: str },
     MissingValue { flag: str },
     InvalidUrl { message: str },
+    InvalidValue { flag: str, expected: str },
 }
 
 pub fn cli_problem_text(p: CliProblem) -> str {
     match p {
         CliProblem.UnknownFlag { flag } => "switchblade: unknown flag $flag (try --help)",
         CliProblem.MissingValue { flag } => "switchblade: $flag needs a value (try --help)",
+        CliProblem.InvalidValue { flag, expected } => "switchblade: $flag expects $expected",
         CliProblem.InvalidUrl { message } => "switchblade: $message",
     }
 }
@@ -209,7 +213,7 @@ priv fn cli_takes_value(a: str) -> bool {
         "--dev-session" | "--shader-dir" => true,
         "--headless-render" | "--png-main" | "--headless-query" | "--headless-downs" => true,
         "--headless-actions-query" | "--headless-card" | "--headless-timers" | "--headless-monitor" | "--headless-camera-scan" | "--widgets" | "--headless-ticks" | "--accent" | "--icon" | "--onboarding-step" | "--headless-confetti" | "--confetti-seed" => true,
-        "--settings-tab" | "--settings-page" | "--weather-units" | "--headless-weather" | "--fallbacks" => true,
+        "--settings-tab" | "--settings-page" | "--headless-switcher" | "--weather-units" | "--headless-weather" | "--fallbacks" => true,
         _ => false,
     }
 }
@@ -312,6 +316,11 @@ pub fn parse_cli(args: Vec<str>) -> CliOptions {
         }
         else if a == "--headless-card" {
             opts.proof_card = args[i + 1].clone()
+            i = i + 1
+        }
+        else if a == "--headless-switcher" {
+            opts.proof_switcher = WindowSwitcherAppearance.parse(args[i + 1])
+            if opts.proof_switcher is .None { opts.problem = .Some(CliProblem.InvalidValue { flag: a.clone(), expected: "list, icons, or previews" }) }
             i = i + 1
         }
         else if a == "--settings-tab" {

@@ -12,6 +12,46 @@ pub enum WindowsStatus {
     Unsupported,
 }
 
+@derive(Eq, Copy)
+pub enum WindowSwitcherAppearance {
+    List,
+    Icons,
+    Previews,
+}
+
+pub fn WindowSwitcherAppearance.parse(s: str) -> Option<WindowSwitcherAppearance> {
+    match s {
+        "list" => .Some(WindowSwitcherAppearance.List)
+        "icons" => .Some(WindowSwitcherAppearance.Icons)
+        "previews" => .Some(WindowSwitcherAppearance.Previews)
+        _ => .None
+    }
+}
+
+pub fn WindowSwitcherAppearance.slug(a: WindowSwitcherAppearance) -> str {
+    match a {
+        .List => "list"
+        .Icons => "icons"
+        .Previews => "previews"
+    }
+}
+
+pub fn WindowSwitcherAppearance.label(a: WindowSwitcherAppearance) -> str {
+    match a {
+        .List => "List"
+        .Icons => "Icons"
+        .Previews => "Window Previews"
+    }
+}
+
+pub fn WindowSwitcherAppearance.step(a: WindowSwitcherAppearance, forward: bool) -> WindowSwitcherAppearance {
+    match a {
+        .List => if forward { .Icons } else { .Previews }
+        .Icons => if forward { .Previews } else { .List }
+        .Previews => if forward { .List } else { .Icons }
+    }
+}
+
 priv const WIN_FLAG_ON_SCREEN: u64 = 1
 priv const WIN_FLAG_MINIMIZED: u64 = 2
 priv const WIN_FLAG_FRONTMOST: u64 = 4
@@ -45,6 +85,7 @@ pub struct WindowsState {
     /// True while the user is holding Cmd (macOS) or Alt (Windows) during an opt-in app-switcher
     /// gesture: releasing it focuses the selected window and hides the panel unless pinned open.
     pub cmd_tab_hold: bool = false
+    pub show_after_ns: u64 = 0
     /// When non-zero, filters to windows belonging to this process (Cmd+` same-app switcher).
     pub same_app_pid: u64 = 0
     /// Deferred selection step for an ultra-fast Cmd+Tab before the first enumeration lands.
@@ -251,5 +292,23 @@ pub fn WindowsState.demo() -> WindowsState {
         filtered,
         selected: 0,
         last_fetched_s: 0,
+    }
+}
+
+priv fn windows_switcher_demo() -> WindowsState {
+    let items = windows_parse_tsv("WINS_V1
+WIN\t101\t2001\tcom.apple.Terminal\tTerminal\t/System/Applications/Utilities/Terminal.app\tBuild logs — Window switcher\t5\t0
+WIN\t102\t2002\tcom.apple.Safari\tSafari\t/Applications/Safari.app\tFix search ranking — Pull request #482 · Review changes to query matching and recent results\t1\t1
+WIN\t103\t2002\tcom.apple.Safari\tSafari\t/Applications/Safari.app\tAnalytics overview — Events this week\t1\t2
+WIN\t104\t2001\tcom.apple.Terminal\tTerminal\t/System/Applications/Utilities/Terminal.app\tDev server — Local workspace\t1\t3
+WIN\t105\t2002\tcom.apple.Safari\tSafari\t/Applications/Safari.app\tBlood language guide — Native layouts\t1\t4
+WIN\t106\t2003\tcom.apple.Notes\tNotes\t/System/Applications/Notes.app\tRelease checklist — December\t2\t5
+")
+    WindowsState {
+        status: WindowsStatus.Ready,
+        filtered: windows_filter(items, "", 0),
+        items,
+        selected: 1,
+        cmd_tab_hold: true,
     }
 }

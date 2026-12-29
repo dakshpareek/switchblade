@@ -285,6 +285,7 @@ uint64_t switchblade_mac_on_set_visible(uint64_t host, uint64_t visible) {
             switchblade_summon_keys_on_visible(true);
             desktop_schedule_focus_check(d);
         } else {
+            switchblade_mac_window_preview_trim(host, 0);
             d->focus_check_gen++;
             switchblade_summon_keys_on_visible(false);
             uint64_t gen = ++d->summon_gen;
@@ -373,6 +374,7 @@ DESKTOP_INTERNAL void ax_open_dialog_shutdown(SwitchbladeDesktop *d);
 uint64_t switchblade_mac_detach_panel(uint64_t host) {
     SwitchbladeDesktop *d = desktop_for(host);
     if (!d) return 0;
+    switchblade_mac_window_preview_trim(host, 0);
     atomic_store(&d->visible, false);
     (void)atomic_fetch_add_explicit(&g_hide_trim_gen, 1uLL, memory_order_release);
     atomic_store(&d->camera_active, false);

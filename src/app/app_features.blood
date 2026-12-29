@@ -364,6 +364,10 @@ pub struct WaitActivity {
 
 @budget(max_heap_allocs: 0)
 priv fn app_wait_ms_for(st: LauncherState, activity: WaitActivity, now_s: i64, now_ns: u64) -> u64 {
+    if windows_waiting_to_show(st, now_ns) {
+        if st.live.windows.commit_on_ready { return 250 }
+        return (st.live.windows.show_after_ns - now_ns + 999_999) / 1_000_000
+    }
     if (st.visible && st.panel.pending_summon_refresh) || app_file_scan_due(st) { return 1 }
     let base = app_base_wait_ms(st, activity.any_active, activity.has_toast, now_s, now_ns)
     if weather_animating(st) {

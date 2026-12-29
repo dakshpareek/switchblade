@@ -161,6 +161,7 @@ priv fn app_win_ime_cursor(st: LauncherState, host: HostHandle) needs { Panel } 
 }
 
 priv fn app_present(host: HostHandle, mut st: LauncherState, mut vs: LauncherViewState, t_ns: u64) needs { AppServices, std.sys.Clock } {
+    if windows_waiting_to_show(st, t_ns) { return () }
     let r0 = std.sys.Clock.now()
     if st.mode is ViewMode.Root && vs.ptr_in && !st.overlay.actions.open {
         vs.hover_widget = app_hit_root_widget(st, vs.ptr_x, vs.ptr_y)
@@ -220,7 +221,7 @@ priv fn app_hit_mode_row(st: LauncherState, px: f32, py: f32) -> Option<u64> {
         ViewMode.Storage => if st.storage.cleanup.reviewing {
             hit_test_list_row(storage_review_viewport(st.storage.cleanup.marks.len()), px, py, st.scroll_y)
         } else { storage_hover_row(st.storage.page, px, py, st.scroll_y) }
-        ViewMode.Windows => if win_layout_editor_open(st) { .None } else { hit_test_window_row(px, py, st.scroll_y, st.live.windows.filtered.len()) }
+        ViewMode.Windows => if win_layout_editor_open(st) { .None } else { windows_hit(st, px, py) }
         ViewMode.Bluetooth => hit_test_bluetooth_row(st.live.bt, st.query, px, py, st.scroll_y)
         ViewMode.MenuItems => hit_test_menu_item_row(px, py, st.scroll_y, st.live.menu_items.filtered.len())
         ViewMode.CalcHistory => hit_test_calc_history_row(px, py, st.scroll_y, st.calc_history.filtered.len())

@@ -600,7 +600,11 @@ priv fn render_launcher(
             false
         }
         ViewMode.Windows => {
-            render_windows_view(mut vs, st.panel.glass, st.live.windows, st.query, st.input.query_w, sy, options, st.overlay.actions, st.overlay.toast, full_clip)
+            if windows_switcher_grid(st) is .Some(grid) {
+                render_window_switcher(mut vs, st, grid, full_clip)
+            } else {
+                render_windows_view(mut vs, st.panel.glass, st.live.windows, st.query, st.input.query_w, sy, options, st.overlay.actions, st.overlay.toast, full_clip)
+            }
             false
         }
         ViewMode.MenuItems => {

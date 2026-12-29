@@ -307,6 +307,8 @@ priv fn app_handle_mouse_down(mut st: LauncherState, mut vs: LauncherViewState, 
         } else {
             weather_scene_down(mut st, px, py)
         }
+    } else if windows_switcher_grid(st) is .Some {
+        app_windows_handle_click(mut st, host, px, py, now_ns)
     } else if !(st.mode is ViewMode.Root) && hit_test_mode_back(px, py) {
         app_back_step(mut st, mut vs, host)
     } else if !drag_band_hit_control(st, vs, px, py) && (app_try_query_click(mut st, vs, host, px, py, mods) || app_try_settings_page_search_click(mut st, vs, px, py, mods)) {
@@ -658,6 +660,7 @@ priv fn app_handle_menu(mut st: LauncherState, mut vs: LauncherViewState, host: 
             app_apply_tabs_ready(mut st, host, host_tabs_read(host), now_epoch_s())
         }
         HostMenuEvent.WindowsReady => app_windows_on_ready(mut st, host, now_epoch_s())
+        HostMenuEvent.WindowPreviewReady => if st.visible && windows_switcher_grid(st) is .Some { st.dirty = true }
         HostMenuEvent.BluetoothReady => app_bluetooth_on_ready(mut st, host, now_epoch_s())
         HostMenuEvent.AudioReady => app_audio_on_ready(mut st, host)
         HostMenuEvent.MenuItemsReady => app_menu_items_on_ready(mut st, host, now_epoch_s())

@@ -694,3 +694,29 @@ pub fn GlassConfig.copy_summary(g: GlassConfig) -> str {
     }
     "Switchblade Glass [$name · $dom Y_hi=${glass_fmt_f32(env.y_hi)}]: backdrop=$backdrop style=$sty opacity=${glass_fmt_f32(g.glass_opacity)} frost=${glass_fmt_f32(g.backdrop_frost)} tint=${glass_fmt_f32(g.native_tint)} shadow=${glass_fmt_f32(g.shadow_opacity)} fill=${glass_fmt_f32(g.fill_alpha)} rim=${glass_fmt_f32(g.rim_alpha)} glow=${glass_fmt_f32(g.edge_glow)} band=${glass_fmt_f32(g.edge_band_px)}px focus=${glass_fmt_f32(g.rim_focus)} wash=${glass_fmt_f32(g.inner_wash)} pillFill=${glass_fmt_f32(g.pill_fill)} pillRim=${glass_fmt_f32(g.pill_rim)}"
 }
+
+/// True when `k` resolves to Switchblade's Light glass theme (linear Rec.709 fill Y > 0.5 on a Custom slot),
+/// sharing one exact luminance truth between macOS `NSGlassEffectView` and `glass_theme` inks.
+@budget(max_heap_allocs: 0)
+priv fn glass_knobs_is_light(k: switchblade_host.SwitchbladeGlassKnobs) -> bool {
+    glass_theme(GlassConfig.from_knobs(k)) is Theme.Light
+}
+
+/// Converts Switchblade's 64-byte `SwitchbladeGlassKnobs` into `libs/ui`'s 28-byte `ui.GlassKnobs` for the window host's `set_glass`.
+@budget(max_heap_allocs: 0)
+priv fn to_ui_glass_knobs(k: switchblade_host.SwitchbladeGlassKnobs, corner_radius: f32, high_contrast: bool) -> ui.GlassKnobs {
+    let g = GlassConfig.from_knobs(k)
+    let is_light = glass_knobs_is_light(k)
+    let frost_raw = if high_contrast { std.num.max(k.backdrop_frost, 0.78) } else { k.backdrop_frost }
+    let tint_raw = if high_contrast { std.num.max(k.native_tint, 0.66) } else { k.native_tint }
+    let tint_capped = std.num.min(tint_raw, 0.92)
+    ui.GlassKnobs {
+        glass_opacity: std.num.clamp(k.glass_opacity, 0.0, 1.0),
+        frost_opacity: std.num.clamp(frost_raw, 0.0, 1.0),
+        tint_alpha: if tint_capped > 0.002 { std.num.clamp(tint_capped, 0.0, 1.0) } else { 0.0 },
+        corner_radius,
+        tint_rgb: glass_pack_rgb(g.fill_r, g.fill_g, g.fill_b),
+        style: if !high_contrast && k.native_style >= 0.5 { ui.GlassStyle.Clear } else { ui.GlassStyle.Regular },
+        appearance: if is_light { ui.GlassAppearance.Light } else { ui.GlassAppearance.Dark },
+    }
+}

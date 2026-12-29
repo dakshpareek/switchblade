@@ -104,6 +104,7 @@ pub layer Input.Live: Input needs { ui.WindowHost, switchblade_host.DesktopHost 
             PermissionKind.Camera => 1
             PermissionKind.Calendar => 2
             PermissionKind.Contacts => 3
+            PermissionKind.ScreenRecording => 4
         }
         let _ = switchblade_host.DesktopHost.request_permission(host.raw, code)
     }

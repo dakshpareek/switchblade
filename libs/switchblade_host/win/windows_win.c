@@ -549,6 +549,12 @@ static DWORD WINAPI win_enum_thread(LPVOID param) {
     return 0u;
 }
 
+uint64_t switchblade_mac_window_preview(uint64_t host, uint64_t index, uint64_t wid, uint64_t pid) {
+    (void)host; (void)index; (void)wid; (void)pid; return 0;
+}
+
+uint64_t switchblade_mac_window_preview_trim(uint64_t host, uint64_t count) { (void)host; (void)count; return 0; }
+
 uint64_t switchblade_mac_windows_request(uint64_t host) {
     WinRequest *req = (WinRequest *)malloc(sizeof(WinRequest));
     if (!req) return 0u;

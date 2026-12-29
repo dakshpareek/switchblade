@@ -86,6 +86,92 @@ test "cmd_tab_switcher override defaults to false and round-trips through TSV" {
     assert !dec_off.cmd_tab_switcher && dec_off.cmd_tab_switcher_set
 }
 
+test "window switcher appearance defaults to List, round-trips as a WA row, and falls back to List on junk" {
+    let o = OverrideStore.new()
+    assert o.window_switcher_appearance is WindowSwitcherAppearance.List
+    assert !OverrideStore.encode_tsv(o).contains("\nWA\t")
+    for a in [WindowSwitcherAppearance.Icons, WindowSwitcherAppearance.Previews] {
+        o.window_switcher_appearance = a
+        assert OverrideStore.decode_tsv(OverrideStore.encode_tsv(o)).window_switcher_appearance == a
+        assert a.step(true).step(false) == a
+    }
+    assert OverrideStore.decode_tsv("WA\tcarousel\n").window_switcher_appearance is WindowSwitcherAppearance.List
+}
+
+priv fn switcher_test_state(appearance: WindowSwitcherAppearance, count: u64, selected: u64) -> LauncherState {
+    let st = test_launcher(ViewMode.Windows, true)
+    st.platform = Platform.MacOS
+    st.overrides.window_switcher_appearance = appearance
+    st.visible = true
+    let items: Vec<OpenWindow> = []
+    for i: u64 in 0..count { items.push(OpenWindow { wid: 200 + i, pid: 3000 + i, app: "Safari", title: "Window $i" }) }
+    st.live.windows = WindowsState { status: WindowsStatus.Ready, filtered: windows_filter(items, "", 0), items, selected, cmd_tab_hold: true }
+    st.selected = selected
+    st
+}
+
+test "switcher grid pages around the selection and every tile is hit where it is drawn" {
+    provide { AppTest } {
+        for appearance in [WindowSwitcherAppearance.Icons, WindowSwitcherAppearance.Previews] {
+            for count: u64 in 1..21 {
+                for selected: u64 in 0..count {
+                    let shown = windows_switcher_grid(switcher_test_state(appearance, count, selected))
+                    assert shown is .Some
+                    let g = shown ?? continue
+                    assert g.first <= selected && selected < g.end && g.end <= count && g.end - g.first <= g.capacity
+                    assert g.panel_height() <= PANEL_H
+                    for row in g.first..g.end {
+                        let r = g.tile(row)
+                        assert r.x >= SPINE_X - 0.01 && r.right() <= PANEL_W - SPINE_X + 0.01 && r.bottom() <= g.detail_y
+                        assert g.hit(r.x + r.w * 0.5, r.y + r.h * 0.5) == Option<u64>.Some(row)
+                    }
+                }
+            }
+        }
+        assert windows_switcher_grid(switcher_test_state(WindowSwitcherAppearance.List, 6, 1)) is .None
+        let st = switcher_test_state(WindowSwitcherAppearance.Icons, 6, 1)
+        st.live.windows.cmd_tab_hold = false
+        assert windows_switcher_grid(st) is .None
+    }
+}
+
+test "a quick Cmd+Tab stays hidden for the show delay, and a longer hold shows the grid" {
+    provide { AppTest } {
+        let st = switcher_test_state(WindowSwitcherAppearance.Previews, 3, 1)
+        st.panel.pending_show = true
+        st.live.windows.show_after_ns = 1_000 + CMD_TAB_SHOW_DELAY_NS
+        assert windows_waiting_to_show(st, 1_000)
+        assert windows_waiting_to_show(st, 999 + CMD_TAB_SHOW_DELAY_NS)
+        assert !windows_waiting_to_show(st, 1_000 + CMD_TAB_SHOW_DELAY_NS)
+        st.live.windows.show_after_ns = 0
+        assert !windows_waiting_to_show(st, 1_000)
+    }
+}
+
+test "releasing Cmd before the window list arrives keeps the switcher hidden until the switch is made" {
+    provide { AppTest } {
+        let st = switcher_test_state(WindowSwitcherAppearance.Previews, 0, 0)
+        st.panel.pending_show = true
+        st.live.windows.show_after_ns = 1_000
+        st.live.windows.commit_on_ready = true
+        assert windows_waiting_to_show(st, 2_000 + CMD_TAB_SHOW_DELAY_NS)
+    }
+}
+
+test "clicking beside the rows pins the held List open but leaves the grid gesture running" {
+    provide { std.sys.Host } {
+        provide { AppTest } {
+            let host = HostHandle { raw: 0 }
+            let list = switcher_test_state(WindowSwitcherAppearance.List, 2, 1)
+            app_windows_handle_click(mut list, host, 1.0, PANEL_H - 1.0, 100)
+            assert list.visible && !list.live.windows.cmd_tab_hold
+            let grid = switcher_test_state(WindowSwitcherAppearance.Icons, 2, 1)
+            app_windows_handle_click(mut grid, host, 1.0, 1.0, 100)
+            assert grid.visible && grid.live.windows.cmd_tab_hold && grid.live.windows.selected == 1
+        }
+    }
+}
+
 test "summon after a Cmd+Tab commit or cancel opens on root, not the switcher" {
     provide { std.sys.Host } {
         provide { AppTest } { provide { Clipboard.None, Apps.None } {

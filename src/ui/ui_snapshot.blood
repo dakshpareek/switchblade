@@ -208,7 +208,7 @@ priv fn ui_emit_chrome(
         els.push(UiElement { ref_id: "chrome:back", role: UiRole.Button, label: "Back", shortcut: "Escape", rect: BACK_BTN_RECT })
         return ()
     }
-    if st.mode is ViewMode.Uninstall { return () }
+    if st.mode is ViewMode.Uninstall || windows_switcher_grid(st) is .Some { return () }
     if !(st.mode is ViewMode.Root) {
         els.push(UiElement { ref_id: "chrome:back", role: UiRole.Button, label: "Back", shortcut: "Escape", rect: BACK_BTN_RECT })
     }

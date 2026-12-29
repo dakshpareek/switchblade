@@ -588,6 +588,7 @@ priv fn app_text_fields(st: LauncherState, vs: LauncherViewState) -> Vec<TextFie
         push_text_field(mut out, win_layout_input_rect(), "Layout name")
         return out
     }
+    if windows_switcher_grid(st) is .Some { return out }
     match st.mode {
         ViewMode.Onboarding => {
             if st.onb_step() is OnbStep.TryIt { push_text_field(mut out, onb_field_rect(), "Try It") }

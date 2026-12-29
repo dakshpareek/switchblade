@@ -88,4 +88,5 @@ pub enum PermissionKind {
     Camera,
     Calendar,
     Contacts,
+    ScreenRecording,
 }

@@ -17,6 +17,7 @@ priv fn ui_setting_row_state(snap: SettingsSnapshot, row: SettingRow) -> (UiRole
         },
         SettingRow.Widgets => (UiRole.Row, snap.widgets.clone(), Option<bool>.None),
         SettingRow.SummonHotkey => (UiRole.Row, snap.summon_hotkey.clone(), Option<bool>.None),
+        SettingRow.WindowSwitcherAppearance => (UiRole.Row, snap.window_switcher_appearance.label(), Option<bool>.None),
         SettingRow.CmdTabSwitcher => (UiRole.Switch, "", Option<bool>.Some(snap.cmd_tab_switcher)),
         SettingRow.Hyperkey => (UiRole.Row, snap.hyperkey.clone(), Option<bool>.None),
         SettingRow.WindowGaps => (UiRole.Row, snap.window_gaps.clone(), Option<bool>.None),
@@ -541,9 +542,11 @@ priv fn ui_emit_mode_elements(
         ViewMode.Storage => ui_emit_storage(st, vs, crisp_vp, mut els)
         ViewMode.Windows => if win_layout_editor_open(st) { ui_emit_win_layout_editor(st.live.windows.layout_ed, mut els) } else {
             let lv = windows_list_viewport(st.live.windows.filtered.len())
-            for i: u64 in 0..st.live.windows.filtered.len() {
+            let grid = windows_switcher_grid(st)
+            let (first, end): (u64, u64) = if grid is .Some(g) { (g.first, g.end) } else { (0, st.live.windows.filtered.len()) }
+            for i: u64 in first..end {
                 let w = st.live.windows.items[st.live.windows.filtered[i]]
-                let rect = ui_lv_row_rect(lv, st.scroll_y, i, ROW_PILL_W)
+                let rect = if grid is .Some(g) { g.tile(i) } else { ui_lv_row_rect(lv, st.scroll_y, i, ROW_PILL_W) }
                 let lbl = if w.title.len() > 0 { w.title.clone() } else { w.app.clone() }
                 els.push(UiElement.list_row(i, lbl, rect, crisp_vp, i == st.selected, vs.hover_row, subtitle: w.app.clone(), value: if w.minimized { "Minimized" } else { "" }, checked: .Some(w.mru_rank == 0 && w.on_screen)))
             }

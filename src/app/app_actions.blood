@@ -383,6 +383,7 @@ priv fn app_hide(mut st: LauncherState, host: HostHandle) needs { AppServices, s
         st.mode = ViewMode.Root
     }
     st.live.windows.cmd_tab_hold = false
+    st.live.windows.show_after_ns = 0
     st.live.windows.pending_step = 0
     st.live.windows.commit_on_ready = false
     st.live.windows.same_app_pid = 0

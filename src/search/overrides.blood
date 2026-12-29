@@ -129,6 +129,7 @@ pub struct OverrideStore {
     /// Opt-in Cmd+Tab / Cmd+` window switcher interception (default false).
     pub cmd_tab_switcher: bool = false
     pub cmd_tab_switcher_set: bool = false
+    pub window_switcher_appearance: WindowSwitcherAppearance = WindowSwitcherAppearance.List
     /// Hyperkey: a key held as ⌃⌥⌘ (`HK` row once changed from the defaults).
     pub hyperkey: HyperkeyConfig = HyperkeyConfig {}
     /// Window Gaps preset (0 / 4 / 8 / 12 / 16 / 24 pt) for window management tiling.

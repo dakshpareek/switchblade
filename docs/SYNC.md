@@ -71,6 +71,7 @@ settings to follow you, but read the diff before you commit, and know which rows
 | `Z` | UI scale | Yes |
 | `Q`, `QW` | Snippet auto-expand (macOS, Windows) | Yes |
 | `CT` | `⌘Tab` window switcher | Yes |
+| `WA` | Window switcher appearance (`list`, `icons`, `previews`) | Between Macs. Screen Recording permission stays local. |
 | `HK` | Hyperkey: on, which key, Shift, what a quick tap sends | Yes between Macs (macOS only) |
 | `WG` | Window gaps | Yes |
 | `AM` | Default AI Command Model (`provider/model[#variant]`) | Yes, if every machine's OpenCode has that provider |

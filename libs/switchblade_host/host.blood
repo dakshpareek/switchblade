@@ -338,6 +338,8 @@ pub extern service DesktopHost {
     fn hyperkey_read_mapping(host: u64, mut buf: [u8]) -> u64 = "switchblade_mac_hyperkey_read_mapping"
     /// Queue a fast window enumeration (WINS_V1 TSV -> MENU_WINDOWS_READY); 1 when queued.
     fn windows_request(host: u64) -> u64 = "switchblade_mac_windows_request"
+    fn window_preview(host: u64, index: u64, wid: u64, pid: u64) -> u64 = "switchblade_mac_window_preview"
+    fn window_preview_trim(host: u64, count: u64) -> u64 = "switchblade_mac_window_preview_trim"
     /// Read the latest WINS_V1 TSV payload into `buf`; returns bytes written.
     fn windows_read(host: u64, mut buf: [u8]) -> u64 = "switchblade_mac_windows_read"
     /// Perform a window action (`WIN_OP_FOCUS`..`WIN_OP_QUIT`) on window `wid` of process `pid`.

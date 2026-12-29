@@ -304,7 +304,7 @@ test "Settings › General opens the Hyperkey editor, whose keys and clicks chan
             app_settings_set_tab(mut st, mut vs, host, SettingsSection.Hotkeys)
             let rows = settings_state_rows(st)
             let at: u64 = for i: u64 in 0..rows.len() { if rows[i] == SettingRow.Hyperkey { break i } } else { 99 }
-            assert at < rows.len() && rows[at - 1] == SettingRow.CmdTabSwitcher
+            assert at < rows.len() && rows[at - 1] == SettingRow.WindowSwitcherAppearance
             assert settings_snapshot(st).hyperkey == "Off" && settings_enter_label(SettingRow.Hyperkey) == "Edit"
             let list = hk_snapshot(mut vs, st)
             assert hk_find(list, "setting:hyperkey") is .Some(UiElement { value: "Off", .. })

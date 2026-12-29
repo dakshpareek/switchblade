@@ -514,6 +514,15 @@ pub fn app_boot(host: HostHandle, args: Vec<str>, options: CliOptions, reuse_hos
             app_contacts_proof(mut st, options.proof_card)
         }
         if options.proof_strip && st.live.root_widgets.len() > 0 { st.live.strip_sel = .Some(0) }
+        if options.demo && st.headless && platform.is_macos() && options.proof_switcher is .Some(appearance) {
+            st.overrides.window_switcher_appearance = appearance
+            if st.mode is ViewMode.Windows {
+                st.overrides.cmd_tab_switcher = true
+                app_cmd_tab_step(mut st, mut vs, host, 1, false, std.sys.Clock.now())
+                st.live.windows = windows_switcher_demo()
+                st.selected = st.live.windows.selected
+            }
+        }
         if options.proof_cmd_held {
             st.panel.cmd_held = true
             st.panel.cmd_held_since_ns = 1

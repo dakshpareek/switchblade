@@ -454,6 +454,14 @@ test "ctl run dispatches through canonical app_exec_root_action with frecency, h
         st.rows = [DisplayRow { kind: DisplayRowKind.Snippet, title: "Sig", subtitle: "!sig", kind_label: "Snippet", copy_text: "secret" }]
         let r_rs = ctl_dispatch_live(mut st, mut vs, host, shot_req, 2404)
         assert !ctl_response_is_ok(r_rs) && std.text.contains(r_rs, "privacy_gate")
+        st.rows = []
+        st.mode = ViewMode.Windows
+        st.platform = Platform.MacOS
+        st.live.windows = WindowsState.demo()
+        st.live.windows.cmd_tab_hold = true
+        st.overrides.window_switcher_appearance = WindowSwitcherAppearance.Previews
+        let preview = ctl_dispatch_live(mut st, mut vs, host, shot_req, 2405)
+        assert !ctl_response_is_ok(preview) && preview.contains("privacy_gate")
     }
 }
 

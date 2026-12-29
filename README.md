@@ -33,6 +33,15 @@ Linux needs glibc 2.38 or newer (`getconf GNU_LIBC_VERSION`). Make the AppImage 
 > [!WARNING]
 > Uninstall normally moves apps to the Trash, but Homebrew removals are permanent. The optional Deep Clean runs Homebrew’s `--zap`, which can also delete data that isn’t on the list you reviewed.
 
+## Switch windows on macOS
+
+In **Settings → Hotkeys**, turn on **Replace ⌘Tab Switcher** and choose **Window Switcher Appearance**.
+Hold ⌘ and press Tab to cycle through individual windows. Release ⌘ to focus the selection.
+
+**List** is the default. **Icons** shows a grid with window titles. **Window Previews** uses
+Screen Recording access to show a snapshot of each window. If access is off or a window
+cannot be captured, its app icon appears instead. The **Switch Window** command always opens the searchable list.
+
 ## Build
 
 ```sh

@@ -39,7 +39,7 @@ priv fn app_mode_list_info(st: LauncherState) -> Option<ModeListInfo> {
             let n = st.storage.cleanup.marks.len()
             mode_list(storage_review_viewport(n), n)
         } else { mode_list(storage_viewport(st.storage.page.visible.len()), st.storage.page.visible.len()) }
-        ViewMode.Windows => if win_layout_editor_open(st) { .None } else { mode_list(windows_list_viewport(st.live.windows.filtered.len()), st.live.windows.filtered.len()) }
+        ViewMode.Windows => if win_layout_editor_open(st) || windows_switcher_grid(st) is .Some { .None } else { mode_list(windows_list_viewport(st.live.windows.filtered.len()), st.live.windows.filtered.len()) }
         ViewMode.MenuItems => mode_list(menu_items_list_viewport(st.live.menu_items.filtered.len()), st.live.menu_items.filtered.len())
         ViewMode.CalcHistory => mode_list(calc_history_list_viewport(st.calc_history.filtered.len()), st.calc_history.filtered.len())
         ViewMode.Contacts => if st.live.contacts.status is ContactsStatus.Ready { mode_list(contacts_list_viewport(st.live.contacts.filtered.len()), st.live.contacts.filtered.len()) } else { .None }

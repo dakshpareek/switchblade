@@ -18,11 +18,46 @@ int main(void) {
         SwitchbladeWinRec *other = surface(11, 4, @"");
         SwitchbladeWinRec *named = surface(10, 5, @"Second window");
         NSMutableArray *rows = [@[toolbar, page, untitled, other, named] mutableCopy];
-        wins_filter_surfaces(rows, 10, [NSSet setWithObject:@2], 2);
+        wins_filter_surfaces(rows, 10, [NSSet setWithObject:@2], false);
         assert(rows.count == 5);
-        wins_filter_surfaces(rows, 10, [NSSet setWithObject:@99], 1);
+        wins_filter_surfaces(rows, 10, [NSSet setWithObject:@99], true);
         assert(rows.count == 5);
-        wins_filter_surfaces(rows, 10, [NSSet setWithArray:@[@2, @3]], 2);
+        wins_filter_surfaces(rows, 10, [NSSet setWithArray:@[@2, @3]], true);
         assert(([rows isEqual:@[page, untitled, other, named]]));
+
+        // VLC is fullscreen in front, a Chrome window shows on the second display, and T3 was used last.
+        SwitchbladeWinRec *vlc = surface(20, 20, @"Movie"), *shown = surface(21, 21, @"Docs");
+        SwitchbladeWinRec *t3 = surface(22, 22, @"T3"), *chrome = surface(21, 23, @"Mail"), *idle = surface(23, 24, @"Idle");
+        vlc.flags |= WINS_FLAG_FRONTMOST;
+        t3.flags = chrome.flags = idle.flags = 0u;
+        vlc.zRank = 0; shown.zRank = 1; t3.zRank = 200000; chrome.zRank = 200001; idle.zRank = 200002;
+        vlc.appMru = vlc.winMru = 9; t3.appMru = 7; t3.winMru = 8; shown.appMru = chrome.appMru = 5; chrome.winMru = 3;
+        rows = [@[idle, chrome, shown, t3, vlc] mutableCopy];
+        wins_sort_recent(rows);
+        assert(([rows isEqual:@[vlc, t3, chrome, shown, idle]]));
+
+        // With nothing recorded yet, the visible windows keep their order and come first.
+        for (SwitchbladeWinRec *r in rows) r.appMru = r.winMru = 0;
+        wins_sort_recent(rows);
+        assert(([rows isEqual:@[vlc, shown, t3, chrome, idle]]));
+
+        // The other display's window is listed first, but the one in use still leads.
+        shown.zRank = 0; vlc.zRank = 1;
+        wins_sort_recent(rows);
+        assert(rows[0] == vlc && rows[1] == shown);
+
+        assert(wins_covers_display(CGDisplayBounds(CGMainDisplayID())));
+        assert(!wins_covers_display(CGRectMake(0, 0, CGDisplayBounds(CGMainDisplayID()).size.width, 47)));
+        assert(wins_is_window_subrole(@"AXUnknown", true) && !wins_is_window_subrole(@"AXUnknown", false));
+
+        // Two visible windows of one app: another app used in between comes before the older one.
+        SwitchbladeWinRec *a = surface(30, 30, @"A"), *b = surface(30, 31, @"B"), *mid = surface(31, 32, @"Mid");
+        a.flags |= WINS_FLAG_FRONTMOST; b.flags |= WINS_FLAG_FRONTMOST;
+        mid.flags = 0u;
+        a.zRank = 0; b.zRank = 1; mid.zRank = 200000;
+        a.appMru = b.appMru = 6; a.winMru = 7; b.winMru = 2; mid.appMru = mid.winMru = 4;
+        rows = [@[b, mid, a] mutableCopy];
+        wins_sort_recent(rows);
+        assert(([rows isEqual:@[a, mid, b]]));
     }
 }

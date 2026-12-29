@@ -113,6 +113,7 @@ void switchblade_hyperkey_on_console(bool active) {
 bool switchblade_hyperkey_consuming(void) { return atomic_load(&hk_consuming); }
 void switchblade_hyperkey_toggle_caps_lock(void) { abort(); }
 void switchblade_hyperkey_shutdown(void) {}
+void switchblade_windows_warm(void) {}
 
 static void refresh(bool value) {
     atomic_store(&granted, value);

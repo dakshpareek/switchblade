@@ -56,6 +56,7 @@ static void ax_probe_access(bool force) {
             if (generation != atomic_load(&ax_generation) || !switchblade_desktop_live_host(host)) return;
             if (atomic_exchange(&ax_trusted, trusted) == trusted) return;
             switchblade_summon_keys_on_trust(trusted);
+            if (trusted) switchblade_windows_warm();
             (void)blood_ui_post_event(host, SWITCHBLADE_EV_TICK, 0, SWITCHBLADE_TICK_AX_CHANGED, 0);
         });
     });

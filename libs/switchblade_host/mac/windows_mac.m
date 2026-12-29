@@ -61,6 +61,7 @@ static WinMruEntry     g_mru_wins[WINS_MRU_CAP];
 static uint32_t        g_mru_win_len = 0u;
 static uint64_t        g_mru_clock = 0u;
 static id              g_mru_obs = nil;
+static id              g_mru_left_obs = nil;
 
 static void wins_mru_bump_pid(pid_t pid) {
     if (pid <= 0 || pid == getpid()) return;
@@ -85,15 +86,20 @@ static void wins_mru_bump_pid(pid_t pid) {
     pthread_mutex_unlock(&g_mru_mu);
 }
 
-static void wins_mru_bump_win(uint32_t wid, pid_t pid) {
-    if (pid > 0) wins_mru_bump_pid(pid);
-    if (wid == 0u) return;
+static uint64_t wins_mru_tick(void) {
     pthread_mutex_lock(&g_mru_mu);
     uint64_t stamp = ++g_mru_clock;
+    pthread_mutex_unlock(&g_mru_mu);
+    return stamp;
+}
+
+static void wins_mru_stamp_win(uint32_t wid, pid_t pid, uint64_t stamp) {
+    if (wid == 0u) return;
+    pthread_mutex_lock(&g_mru_mu);
     for (uint32_t i = 0; i < g_mru_win_len; i++) {
         if (g_mru_wins[i].wid == wid) {
             g_mru_wins[i].pid = pid;
-            g_mru_wins[i].stamp = stamp;
+            g_mru_wins[i].stamp = MAX(g_mru_wins[i].stamp, stamp);
             pthread_mutex_unlock(&g_mru_mu);
             return;
         }
@@ -108,6 +114,11 @@ static void wins_mru_bump_win(uint32_t wid, pid_t pid) {
         g_mru_wins[oldest] = (WinMruEntry){ .pid = pid, .wid = wid, .stamp = stamp };
     }
     pthread_mutex_unlock(&g_mru_mu);
+}
+
+static void wins_mru_bump_win(uint32_t wid, pid_t pid) {
+    if (pid > 0) wins_mru_bump_pid(pid);
+    wins_mru_stamp_win(wid, pid, wins_mru_tick());
 }
 
 static uint64_t wins_mru_stamp_for_pid(pid_t pid) {
@@ -131,7 +142,11 @@ static uint64_t wins_mru_stamp_for_win(uint32_t wid) {
     return best;
 }
 
+static void wins_spaces_init(void);
+static void wins_mru_note_left(pid_t pid);
+
 static void wins_init_once(void) {
+    wins_spaces_init();
     g_wins_enum_q = g2_serial_queue("switchblade.windows.enum", QOS_CLASS_USER_INTERACTIVE);
     g_wins_action_q = g2_serial_queue("switchblade.windows.action", QOS_CLASS_USER_INTERACTIVE);
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -149,6 +164,17 @@ static void wins_init_once(void) {
             if (app && app.activationPolicy == NSApplicationActivationPolicyRegular
                 && app.processIdentifier != getpid()) {
                 wins_mru_bump_pid(app.processIdentifier);
+            }
+        }];
+        g_mru_left_obs = [NSWorkspace.sharedWorkspace.notificationCenter
+            addObserverForName:NSWorkspaceDidDeactivateApplicationNotification
+                        object:nil
+                         queue:nil
+                    usingBlock:^(NSNotification *note) {
+            NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
+            if (app && app.activationPolicy == NSApplicationActivationPolicyRegular
+                && app.processIdentifier != getpid()) {
+                wins_mru_note_left(app.processIdentifier);
             }
         }];
     });
@@ -188,19 +214,7 @@ static bool wins_ax_is_bool_true(AXUIElementRef el, CFStringRef attr) {
     return res;
 }
 
-static void wins_filter_surfaces(NSMutableArray<SwitchbladeWinRec *> *rows, pid_t pid,
-                                 NSSet<NSNumber *> *windowIDs, NSUInteger expected) {
-    if (!expected || windowIDs.count != expected) return;
-    NSMutableIndexSet *unmatched = [NSMutableIndexSet indexSet];
-    bool matched = false;
-    for (NSUInteger i = 0; i < rows.count; i++) {
-        SwitchbladeWinRec *r = rows[i];
-        if (r.pid != pid || !(r.flags & WINS_FLAG_ON_SCREEN)) continue;
-        if ([windowIDs containsObject:@(r.wid)]) matched = true;
-        else if (!r.title.length) [unmatched addIndex:i];
-    }
-    if (matched) [rows removeObjectsAtIndexes:unmatched];
-}
+#include "window_spaces.h"
 
 static void wins_enumerate_into_slot(void) {
     @autoreleasepool {
@@ -221,6 +235,7 @@ static void wins_enumerate_into_slot(void) {
         // 1. On-screen front-to-back window order from WindowServer (< 1 ms, zero AX IPC).
         NSMutableDictionary<NSNumber *, SwitchbladeWinRec *> *byWid = [NSMutableDictionary dictionary];
         NSMutableArray<SwitchbladeWinRec *> *recs = [NSMutableArray array];
+        NSMutableSet<NSNumber *> *overlays = [NSMutableSet set], *covering = [NSMutableSet set];
         uint32_t z_counter = 0u;
 
         CFArrayRef cgWins = CGWindowListCopyWindowInfo(
@@ -231,12 +246,14 @@ static void wins_enumerate_into_slot(void) {
             for (CFIndex i = 0; i < cnt && recs.count < WINS_MAX_ROWS; i++) {
                 NSDictionary *info = (__bridge NSDictionary *)CFArrayGetValueAtIndex(cgWins, i);
                 NSNumber *layer = info[(NSString *)kCGWindowLayer];
-                if (layer && layer.intValue != 0) continue;
                 NSNumber *alpha = info[(NSString *)kCGWindowAlpha];
-                if (alpha && alpha.doubleValue <= 0.0) continue;
                 NSNumber *pidNum = info[(NSString *)kCGWindowOwnerPID];
                 NSNumber *widNum = info[(NSString *)kCGWindowNumber];
                 if (!pidNum || !widNum) continue;
+                if ((layer && layer.intValue != 0) || (alpha && alpha.doubleValue <= 0.0)) {
+                    [overlays addObject:widNum];
+                    continue;
+                }
                 NSRunningApplication *app = appsByPid[pidNum];
                 if (!app) continue;
                 NSDictionary *boundsDict = info[(NSString *)kCGWindowBounds];
@@ -263,13 +280,15 @@ static void wins_enumerate_into_slot(void) {
                 r.appMru = wins_mru_stamp_for_pid(r.pid);
                 byWid[@(wid)] = r;
                 [recs addObject:r];
+                if (wins_covers_display(bounds)) [covering addObject:@(wid)];
             }
             CFRelease(cgWins);
         }
 
         // 2. Enrich with real AX titles + minimized / other-Space windows (requires Accessibility only,
-        //    never Screen Recording). Tight 25 ms per-app timeout prevents any wedged app from stalling.
+        //    never Screen Recording). An idle app can need 80 ms to wake, so all are asked at once.
         if (AXIsProcessTrusted()) {
+            NSDictionary<NSNumber *, NSArray *> *axWindows = wins_copy_ax_windows(appsByPid.allKeys);
             uint64_t ax_t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
             uint64_t ax_deadline = ax_t0 ? (ax_t0 + 120uLL * NSEC_PER_MSEC) : 0uLL;
             uint32_t synthetic_wid = 0x80000000u;
@@ -277,88 +296,69 @@ static void wins_enumerate_into_slot(void) {
                 if (ax_deadline && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= ax_deadline) break;
                 NSRunningApplication *app = appsByPid[pidNum];
                 pid_t pid = app.processIdentifier;
-                AXUIElementRef app_el = AXUIElementCreateApplication(pid);
-                if (!app_el) continue;
-                AXUIElementSetMessagingTimeout(app_el, 0.025f);
-                CFTypeRef arrRef = NULL;
-                AXError err = AXUIElementCopyAttributeValue(app_el, kAXWindowsAttribute, &arrRef);
-                if (err == kAXErrorSuccess && arrRef) {
-                    if (CFGetTypeID(arrRef) == CFArrayGetTypeID()) {
-                        CFArrayRef arr = (CFArrayRef)arrRef;
-                        CFIndex n = CFArrayGetCount(arr);
-                        NSMutableSet<NSNumber *> *chromeIDs = [app.bundleIdentifier hasPrefix:@"com.google.Chrome"]
-                            ? [NSMutableSet set] : nil;
-                        for (CFIndex i = 0; i < n && recs.count < WINS_MAX_ROWS; i++) {
-                            if (ax_deadline && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= ax_deadline) break;
-                            AXUIElementRef w = (AXUIElementRef)CFArrayGetValueAtIndex(arr, i);
-                            AXUIElementSetMessagingTimeout(w, 0.025f);
-                            NSString *role = g2_ax_copy_nsstring(w, kAXRoleAttribute);
-                            if (role.length > 0 && ![role isEqualToString:@"AXWindow"]) continue;
-                            NSString *subrole = g2_ax_copy_nsstring(w, kAXSubroleAttribute);
-                            if (subrole.length > 0
-                                && ![subrole isEqualToString:@"AXStandardWindow"]
-                                && ![subrole isEqualToString:@"AXDialog"]) {
-                                continue;
-                            }
-                            NSString *axTitle = g2_ax_copy_nsstring(w, kAXTitleAttribute) ?: @"";
-                            bool minimized = wins_ax_is_bool_true(w, kAXMinimizedAttribute);
-                            CGWindowID wid = 0u;
-                            if (_AXUIElementGetWindow) {
-                                (void)_AXUIElementGetWindow(w, &wid);
-                            }
-                            if (chromeIDs && wid) [chromeIDs addObject:@(wid)];
-                            SwitchbladeWinRec *existing = (wid != 0u) ? byWid[@(wid)] : nil;
-                            if (existing) {
-                                if (axTitle.length > 0) existing.title = axTitle;
-                                if (minimized) existing.flags |= WINS_FLAG_MINIMIZED;
-                            } else {
-                                // Skip untitled invisible helper windows that aren't minimized.
-                                if (axTitle.length == 0 && !minimized && !app.isHidden) continue;
-                                uint32_t eff_wid = wid != 0u ? (uint32_t)wid : synthetic_wid++;
-                                if (byWid[@(eff_wid)]) continue;
-                                SwitchbladeWinRec *r = [[SwitchbladeWinRec alloc] init];
-                                r.wid = eff_wid;
-                                r.pid = pid;
-                                r.bundle = app.bundleIdentifier ?: @"";
-                                r.appName = app.localizedName ?: @"";
-                                r.appPath = app.bundleURL ? app.bundleURL.path : @"";
-                                r.title = axTitle;
-                                r.flags = (minimized ? WINS_FLAG_MINIMIZED : 0u)
-                                    | (pid == front_pid ? WINS_FLAG_FRONTMOST : 0u)
-                                    | (app.isHidden ? WINS_FLAG_HIDDEN_APP : 0u);
-                                r.zRank = 100000u + (uint32_t)i;
-                                r.winMru = wins_mru_stamp_for_win(eff_wid);
-                                r.appMru = wins_mru_stamp_for_pid(pid);
-                                byWid[@(eff_wid)] = r;
-                                [recs addObject:r];
-                            }
-                        }
-                        if (chromeIDs) wins_filter_surfaces(recs, pid, chromeIDs, (NSUInteger)n);
+                NSArray *windows = axWindows[pidNum];
+                if (!windows) continue;
+                CFArrayRef arr = (__bridge CFArrayRef)windows;
+                CFIndex n = CFArrayGetCount(arr);
+                NSMutableSet<NSNumber *> *chromeIDs = [app.bundleIdentifier hasPrefix:@"com.google.Chrome"]
+                    ? [NSMutableSet set] : nil;
+                CFIndex i = 0;
+                for (; i < n && recs.count < WINS_MAX_ROWS; i++) {
+                    if (ax_deadline && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= ax_deadline) break;
+                    AXUIElementRef w = (AXUIElementRef)CFArrayGetValueAtIndex(arr, i);
+                    AXUIElementSetMessagingTimeout(w, 0.025f);
+                    NSString *role = g2_ax_copy_nsstring(w, kAXRoleAttribute);
+                    if (role.length > 0 && ![role isEqualToString:@"AXWindow"]) continue;
+                    NSString *subrole = g2_ax_copy_nsstring(w, kAXSubroleAttribute);
+                    CGWindowID wid = 0u;
+                    if (_AXUIElementGetWindow) {
+                        (void)_AXUIElementGetWindow(w, &wid);
                     }
-                    CFRelease(arrRef);
+                    if (subrole.length > 0 && !wins_is_window_subrole(subrole, [covering containsObject:@(wid)])) continue;
+                    if ([subrole isEqualToString:@"AXDialog"] && [overlays containsObject:@(wid)]) continue;
+                    NSString *axTitle = g2_ax_copy_nsstring(w, kAXTitleAttribute) ?: @"";
+                    bool minimized = wins_ax_is_bool_true(w, kAXMinimizedAttribute);
+                    if (chromeIDs && wid) [chromeIDs addObject:@(wid)];
+                    if (wid) wins_ax_remember(wid, w);
+                    SwitchbladeWinRec *existing = (wid != 0u) ? byWid[@(wid)] : nil;
+                    if (existing) {
+                        if (axTitle.length > 0) existing.title = axTitle;
+                        if (minimized) existing.flags |= WINS_FLAG_MINIMIZED;
+                    } else {
+                        // Skip untitled invisible helper windows that aren't minimized.
+                        if (axTitle.length == 0 && !minimized && !app.isHidden) continue;
+                        uint32_t eff_wid = wid != 0u ? (uint32_t)wid : synthetic_wid++;
+                        if (byWid[@(eff_wid)]) continue;
+                        SwitchbladeWinRec *r = [[SwitchbladeWinRec alloc] init];
+                        r.wid = eff_wid;
+                        r.pid = pid;
+                        r.bundle = app.bundleIdentifier ?: @"";
+                        r.appName = app.localizedName ?: @"";
+                        r.appPath = app.bundleURL ? app.bundleURL.path : @"";
+                        r.title = axTitle;
+                        r.flags = (minimized ? WINS_FLAG_MINIMIZED : 0u)
+                            | (pid == front_pid ? WINS_FLAG_FRONTMOST : 0u)
+                            | (app.isHidden ? WINS_FLAG_HIDDEN_APP : 0u);
+                        r.zRank = 100000u + (uint32_t)i;
+                        r.winMru = wins_mru_stamp_for_win(eff_wid);
+                        r.appMru = wins_mru_stamp_for_pid(pid);
+                        byWid[@(eff_wid)] = r;
+                        [recs addObject:r];
+                    }
                 }
-                CFRelease(app_el);
+                if (chromeIDs) wins_filter_surfaces(recs, pid, chromeIDs, i == n);
             }
+            wins_append_other_spaces(recs, byWid, appsByPid);
         }
 
-        // 3. Deterministic MRU sort:
-        //    - On-screen non-minimized windows come first, ordered by WindowServer front-to-back
-        //      z-order (which is macOS's ground-truth MRU on the active Space).
-        //    - Other-Space / minimized / hidden windows follow, ordered by app/window MRU stamp.
-        [recs sortUsingComparator:^NSComparisonResult(SwitchbladeWinRec *a, SwitchbladeWinRec *b) {
-            bool a_vis = ((a.flags & WINS_FLAG_ON_SCREEN) != 0u) && ((a.flags & WINS_FLAG_MINIMIZED) == 0u);
-            bool b_vis = ((b.flags & WINS_FLAG_ON_SCREEN) != 0u) && ((b.flags & WINS_FLAG_MINIMIZED) == 0u);
-            if (a_vis != b_vis) return a_vis ? NSOrderedAscending : NSOrderedDescending;
-            if (a_vis && b_vis) {
-                if (a.zRank != b.zRank) return a.zRank < b.zRank ? NSOrderedAscending : NSOrderedDescending;
-            } else {
-                uint64_t am = a.winMru > a.appMru ? a.winMru : a.appMru;
-                uint64_t bm = b.winMru > b.appMru ? b.winMru : b.appMru;
-                if (am != bm) return am > bm ? NSOrderedAscending : NSOrderedDescending;
-                if (a.zRank != b.zRank) return a.zRank < b.zRank ? NSOrderedAscending : NSOrderedDescending;
-            }
-            return [a.appName localizedCaseInsensitiveCompare:b.appName];
-        }];
+        // 3. Stamp the window in front, so it is the first one offered from the next window.
+        for (SwitchbladeWinRec *r in recs) {
+            if ((r.flags & (WINS_FLAG_ON_SCREEN | WINS_FLAG_FRONTMOST)) != (WINS_FLAG_ON_SCREEN | WINS_FLAG_FRONTMOST)) continue;
+            wins_mru_bump_win(r.wid, r.pid);
+            r.winMru = wins_mru_stamp_for_win(r.wid);
+            break;
+        }
+        wins_sort_recent(recs);
 
         // 4. Encode WINS_V1 TSV.
         NSMutableString *out = [NSMutableString stringWithCapacity:4096];
@@ -381,48 +381,12 @@ static void wins_enumerate_into_slot(void) {
     }
 }
 
-// True when w is a real standard window (role AXWindow, subrole empty/AXStandardWindow) and
-// not a Desktop AXScrollArea, an AXSheet on a document window, or a bare application element.
-static bool wins_is_standard_ax_window(AXUIElementRef w) {
-    if (!w) return false;
-    NSString *role = g2_ax_copy_nsstring(w, kAXRoleAttribute);
-    if (role.length == 0 || ![role isEqualToString:@"AXWindow"]) return false;
-    NSString *sub = g2_ax_copy_nsstring(w, kAXSubroleAttribute);
-    return (sub.length == 0 || [sub isEqualToString:@"AXStandardWindow"]);
+void switchblade_windows_warm(void) {
+    static _Atomic bool warmed = false;
+    if (switchblade_desktop_is_headless() || atomic_exchange(&warmed, true)) return;
+    wins_ensure_init();
+    dispatch_async(g_wins_enum_q, ^{ wins_enumerate_into_slot(); });
 }
-
-static AXUIElementRef wins_find_ax_window_mode(pid_t pid, uint32_t wid, bool exact) {
-    if (pid <= 0 || !AXIsProcessTrusted() || (exact && (wid == 0u || wid >= 0x80000000u || !_AXUIElementGetWindow))) return NULL;
-    AXUIElementRef app_el = AXUIElementCreateApplication(pid);
-    if (!app_el) return NULL;
-    AXUIElementSetMessagingTimeout(app_el, 0.15f);
-    CFTypeRef arrRef = NULL;
-    AXUIElementRef matched = NULL;
-    AXUIElementRef first_std = NULL;
-    if (AXUIElementCopyAttributeValue(app_el, kAXWindowsAttribute, &arrRef) == kAXErrorSuccess && arrRef) {
-        if (CFGetTypeID(arrRef) == CFArrayGetTypeID()) {
-            CFArrayRef arr = (CFArrayRef)arrRef;
-            CFIndex n = CFArrayGetCount(arr);
-            for (CFIndex i = 0; i < n; i++) {
-                AXUIElementRef w = (AXUIElementRef)CFArrayGetValueAtIndex(arr, i);
-                if (!exact && !first_std && wins_is_standard_ax_window(w)) first_std = (AXUIElementRef)CFRetain(w);
-                if (wid > 0u && wid < 0x80000000u && _AXUIElementGetWindow) {
-                    CGWindowID cwid = 0u;
-                    if (_AXUIElementGetWindow(w, &cwid) == kAXErrorSuccess && (uint32_t)cwid == wid) {
-                        matched = (AXUIElementRef)CFRetain(w);
-                        break;
-                    }
-                }
-            }
-        }
-        CFRelease(arrRef);
-    }
-    CFRelease(app_el);
-    if (matched) { if (first_std) CFRelease(first_std); return matched; }
-    return exact ? NULL : first_std;
-}
-static AXUIElementRef wins_find_ax_window(pid_t pid, uint32_t wid) { return wins_find_ax_window_mode(pid, wid, false); }
-static AXUIElementRef wins_find_ax_window_exact(pid_t pid, uint32_t wid32) { return wins_find_ax_window_mode(pid, wid32, true); }
 
 uint64_t switchblade_mac_windows_request(uint64_t host) {
     wins_ensure_init();
@@ -460,6 +424,10 @@ uint64_t switchblade_mac_windows_action(uint64_t host, uint64_t wid, uint64_t pi
             }
 
             if (op == SWITCHBLADE_WIN_OP_FOCUS) {
+                if (!app.isHidden && wins_front_away(pid, wid32)) {
+                    wins_mru_bump_win(wid32, pid);
+                    return;
+                }
                 AXUIElementRef win = wins_find_ax_window(pid, wid32);
                 if (win) {
                     AXUIElementSetMessagingTimeout(win, 0.15f);

@@ -120,7 +120,7 @@ priv fn switcher_emit_demo_preview(mut vs: LauncherViewState, w: OpenWindow, r: 
 }
 
 priv fn switcher_window_title(w: OpenWindow) -> str {
-    if w.title.len() > 0 { w.title.clone() } else { "Untitled Window" }
+    if w.title.len() > 0 { w.title.clone() } else { w.app.clone() }
 }
 
 priv fn switcher_emit_tile(mut vs: LauncherViewState, w: OpenWindow, tile: ui.Rect, selected: bool, previews: bool, demo: bool, clip: ui.Rect) needs { TextMeasure } {

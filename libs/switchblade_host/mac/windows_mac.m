@@ -188,6 +188,20 @@ static bool wins_ax_is_bool_true(AXUIElementRef el, CFStringRef attr) {
     return res;
 }
 
+static void wins_filter_surfaces(NSMutableArray<SwitchbladeWinRec *> *rows, pid_t pid,
+                                 NSSet<NSNumber *> *windowIDs, NSUInteger expected) {
+    if (!expected || windowIDs.count != expected) return;
+    NSMutableIndexSet *unmatched = [NSMutableIndexSet indexSet];
+    bool matched = false;
+    for (NSUInteger i = 0; i < rows.count; i++) {
+        SwitchbladeWinRec *r = rows[i];
+        if (r.pid != pid || !(r.flags & WINS_FLAG_ON_SCREEN)) continue;
+        if ([windowIDs containsObject:@(r.wid)]) matched = true;
+        else if (!r.title.length) [unmatched addIndex:i];
+    }
+    if (matched) [rows removeObjectsAtIndexes:unmatched];
+}
+
 static void wins_enumerate_into_slot(void) {
     @autoreleasepool {
         pid_t self_pid = getpid();
@@ -272,6 +286,8 @@ static void wins_enumerate_into_slot(void) {
                     if (CFGetTypeID(arrRef) == CFArrayGetTypeID()) {
                         CFArrayRef arr = (CFArrayRef)arrRef;
                         CFIndex n = CFArrayGetCount(arr);
+                        NSMutableSet<NSNumber *> *chromeIDs = [app.bundleIdentifier hasPrefix:@"com.google.Chrome"]
+                            ? [NSMutableSet set] : nil;
                         for (CFIndex i = 0; i < n && recs.count < WINS_MAX_ROWS; i++) {
                             if (ax_deadline && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= ax_deadline) break;
                             AXUIElementRef w = (AXUIElementRef)CFArrayGetValueAtIndex(arr, i);
@@ -290,6 +306,7 @@ static void wins_enumerate_into_slot(void) {
                             if (_AXUIElementGetWindow) {
                                 (void)_AXUIElementGetWindow(w, &wid);
                             }
+                            if (chromeIDs && wid) [chromeIDs addObject:@(wid)];
                             SwitchbladeWinRec *existing = (wid != 0u) ? byWid[@(wid)] : nil;
                             if (existing) {
                                 if (axTitle.length > 0) existing.title = axTitle;
@@ -316,6 +333,7 @@ static void wins_enumerate_into_slot(void) {
                                 [recs addObject:r];
                             }
                         }
+                        if (chromeIDs) wins_filter_surfaces(recs, pid, chromeIDs, (NSUInteger)n);
                     }
                     CFRelease(arrRef);
                 }

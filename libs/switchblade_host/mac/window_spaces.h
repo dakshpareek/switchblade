@@ -1,7 +1,8 @@
 // Windows on other Spaces for windows_mac.m. kAXWindowsAttribute lists only the current Space, so a
 // fullscreen app reports no windows once the user leaves it. Elements seen earlier stay valid and are
-// kept here; the rest are found by probing the app's element ids. A fullscreen window with no element
-// at all (VLC's video) is known by the Space it owns. The private symbols are optional.
+// kept here; the rest are found by probing the app's element ids. VLC's fullscreen video is a surface
+// that covers a display: on an ordinary desktop, or in a Space of its own where it may have no element.
+// The private symbols are optional.
 #pragma once
 #include <dlfcn.h>
 
@@ -18,12 +19,14 @@ typedef CFArrayRef (*WinsSpacesFn)(int, int, CFArrayRef);
 typedef int (*WinsSpaceTypeFn)(int, uint64_t);
 typedef CGError (*WinsOrderedFn)(int, uint32_t, uint8_t *);
 typedef CGError (*WinsFrontFn)(ProcessSerialNumber *, uint32_t, uint32_t);
+typedef CGError (*WinsPostFn)(ProcessSerialNumber *, uint8_t *);
 
 static WinsConnectionFn g_wins_connection;
 static WinsSpacesFn     g_wins_spaces;
 static WinsSpaceTypeFn  g_wins_space_type;
 static WinsOrderedFn    g_wins_ordered;
 static WinsFrontFn      g_wins_front;
+static WinsPostFn       g_wins_post;
 
 static pthread_mutex_t g_wins_ax_mu = PTHREAD_MUTEX_INITIALIZER;
 static NSMutableDictionary<NSNumber *, id> *g_wins_ax;       // window id -> AXUIElementRef
@@ -39,6 +42,7 @@ static void wins_spaces_init(void) {
     g_wins_space_type = (WinsSpaceTypeFn)dlsym(lib, "SLSSpaceGetType");
     g_wins_ordered = (WinsOrderedFn)dlsym(lib, "SLSWindowIsOrderedIn");
     g_wins_front = (WinsFrontFn)dlsym(lib, "_SLPSSetFrontProcessWithOptions");
+    g_wins_post = (WinsPostFn)dlsym(lib, "SLPSPostEventRecordTo");
 }
 
 static void wins_filter_surfaces(NSMutableArray<SwitchbladeWinRec *> *rows, pid_t pid,
@@ -230,7 +234,8 @@ static void wins_append_other_spaces(NSMutableArray<SwitchbladeWinRec *> *recs,
                 CFRelease(w);
             }
             bool wanted = surfaces
-                ? [covering containsObject:wid] && ![listed containsObject:place] && wins_owns_fullscreen_space(spaces[wid])
+                ? [covering containsObject:wid] && ![listed containsObject:place]
+                    && (w || wins_owns_fullscreen_space(spaces[wid]))
                 : w && ![subrole isEqualToString:@"AXUnknown"];
             if (!wanted) continue;
             [listed addObject:place];
@@ -249,12 +254,6 @@ static void wins_append_other_spaces(NSMutableArray<SwitchbladeWinRec *> *recs,
             [recs addObject:r];
         }
     }
-}
-
-static bool wins_is_away(uint32_t wid) {
-    if (wid == 0u || wid >= 0x80000000u) return false;
-    NSArray<NSDictionary *> *info = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, wid));
-    return info.count > 0 && ![info[0][(id)kCGWindowIsOnscreen] boolValue];
 }
 
 // Records the window an app had focused as it lost focus, so a switch made without Switchblade
@@ -280,10 +279,25 @@ static void wins_mru_note_left(pid_t pid) {
     });
 }
 
+// Fronting an app leaves the key window to the app, and Chrome keeps the one it had. This event
+// record is the one WindowServer sends when a window becomes key.
+static void wins_make_key(ProcessSerialNumber *psn, uint32_t wid) {
+    if (!g_wins_post) return;
+    uint8_t record[0xf8] = {0};
+    record[0x04] = sizeof record;
+    record[0x3a] = 0x10;
+    memcpy(record + 0x3c, &wid, sizeof wid);
+    memset(record + 0x20, 0xff, 0x10);
+    for (uint8_t phase = 1; phase <= 2; phase++) {
+        record[0x08] = phase;
+        (void)g_wins_post(psn, record);
+    }
+}
+
 // Asks WindowServer to front one window, which also moves to its Space. False when the window is
-// already on the current Space or minimized, which Accessibility handles.
-static bool wins_front_away(pid_t pid, uint32_t wid) {
-    if (!g_wins_front || !wins_is_away(wid)) return false;
+// minimized or unknown to WindowServer, which Accessibility handles.
+static bool wins_front_window(pid_t pid, uint32_t wid) {
+    if (!g_wins_front || wid == 0u || wid >= 0x80000000u) return false;
     AXUIElementRef win = wins_ax_copy_known(pid, wid);
     if (win) AXUIElementSetMessagingTimeout(win, 0.15f);
     bool ok = false;
@@ -294,6 +308,7 @@ static bool wins_front_away(pid_t pid, uint32_t wid) {
         ok = GetProcessForPID(pid, &psn) == noErr
             && g_wins_front(&psn, wid, WINS_USER_GENERATED) == kCGErrorSuccess;
 #pragma clang diagnostic pop
+        if (ok) wins_make_key(&psn, wid);
         if (ok && win) (void)AXUIElementPerformAction(win, kAXRaiseAction);
     }
     if (win) CFRelease(win);

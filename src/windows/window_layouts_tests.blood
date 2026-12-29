@@ -406,7 +406,8 @@ test "window_layouts.h and windows_mac.m never log, capture screen, or read wind
         let mac = std.sys.Fs.read_text("libs/switchblade_host/mac/windows_mac.m")?
         assert mac.contains("#include \"window_layouts.h\"")
         assert mac.contains("wins_append_layout_frames(out);")
-        assert mac.contains("wins_find_ax_window_mode(pid, wid32, true)")
+        let spaces = std.sys.Fs.read_text("libs/switchblade_host/mac/window_spaces.h")?
+        assert spaces.contains("wins_find_ax_window_mode(pid, wid32, true)")
         assert mac.contains("wins_find_ax_window_exact(pid, wid32)")
     }
 }

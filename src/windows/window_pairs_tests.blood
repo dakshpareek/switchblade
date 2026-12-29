@@ -324,7 +324,9 @@ test "Switch Window ⌘K offers Pair with Current only on macOS and demo mode pa
 
 test "windows_mac.m enforces exact identity, AX writability, on-screen check, and strict op without logging" {
     provide { std.sys.Host } {
-        let m: str = std.sys.Fs.read_text("libs/switchblade_host/mac/windows_mac.m")?
+        let main = std.sys.Fs.read_text("libs/switchblade_host/mac/windows_mac.m")?
+        let spaces = std.sys.Fs.read_text("libs/switchblade_host/mac/window_spaces.h")?
+        let m = "${main}${spaces}"
         for needle in [
             "AXUIElementIsAttributeSettable",
             "wins_apply_frame_strict",

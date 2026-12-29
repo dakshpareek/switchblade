@@ -424,7 +424,7 @@ uint64_t switchblade_mac_windows_action(uint64_t host, uint64_t wid, uint64_t pi
             }
 
             if (op == SWITCHBLADE_WIN_OP_FOCUS) {
-                if (!app.isHidden && wins_front_away(pid, wid32)) {
+                if (!app.isHidden && wins_front_window(pid, wid32)) {
                     wins_mru_bump_win(wid32, pid);
                     return;
                 }

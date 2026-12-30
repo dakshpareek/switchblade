@@ -1,7 +1,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include "desktop_internal.h"
 
-enum { PREVIEW_FIRST_TEXTURE = 8, PREVIEW_LIMIT = 6, PREVIEW_WIDTH = 448, PREVIEW_HEIGHT = 216 };
+enum { PREVIEW_FIRST_TEXTURE = 8, PREVIEW_LIMIT = 6, PREVIEW_WIDTH = 448, PREVIEW_HEIGHT = 280 };
 
 typedef enum { PreviewEmpty, PreviewQueued, PreviewAttempted, PreviewReady } PreviewStatus;
 

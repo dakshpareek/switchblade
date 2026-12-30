@@ -240,6 +240,17 @@ static void desktop_launch_app_url(NSURL *url) {
     }];
 }
 
+// -[NSRunningApplication hide] can answer NO for an app it does hide, so Accessibility has the last word.
+static bool desktop_hide_app(NSRunningApplication *ra) {
+    if ([ra hide] || ra.hidden) return true;
+    AXUIElementRef app = AXUIElementCreateApplication(ra.processIdentifier);
+    if (!app) return false;
+    AXUIElementSetMessagingTimeout(app, 0.15f);
+    bool ok = AXUIElementSetAttributeValue(app, kAXHiddenAttribute, kCFBooleanTrue) == kAXErrorSuccess;
+    CFRelease(app);
+    return ok;
+}
+
 int64_t switchblade_mac_app_lifecycle(const uint8_t *path_or_bid, uint64_t len, uint64_t op) {
     if (!path_or_bid || len == 0 || len >= 2048) return 0;
     if (op < SWITCHBLADE_APP_OP_QUIT || op > SWITCHBLADE_APP_OP_QUIT_STATUS) return 0;
@@ -378,7 +389,7 @@ int64_t switchblade_mac_app_lifecycle(const uint8_t *path_or_bid, uint64_t len, 
         if (op == SWITCHBLADE_APP_OP_HIDE) {
             int64_t acted = 0;
             for (NSRunningApplication *ra in matched) {
-                if ([ra hide] || ra.hidden) acted = 1;
+                if (desktop_hide_app(ra)) acted = 1;
             }
             return acted;
         }

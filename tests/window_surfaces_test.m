@@ -77,5 +77,13 @@ int main(void) {
         assert(wins_target_get(target.stamp).pid == 41);
         wins_target_settle(40);
         assert(wins_target_get(target.stamp).pid == 0);
+        // A quick switch back outlives the late arrival of the switch it replaced, and nothing else.
+        wins_target_set(41, 41);
+        wins_target_set(40, 40);
+        uint64_t back = wins_target_stamp(40, 40);
+        wins_target_settle(41);
+        assert(back != 0 && wins_target_stamp(40, 40) == back && wins_target_stamp(41, 41) == 0);
+        wins_target_settle(42);
+        assert(wins_target_stamp(40, 40) == 0);
     }
 }

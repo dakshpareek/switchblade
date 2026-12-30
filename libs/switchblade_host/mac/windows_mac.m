@@ -64,6 +64,7 @@ static uint64_t        g_mru_clock = 0u;
 // a quick second Cmd+Tab must already start from it. Guarded by g_mru_mu.
 #define WINS_FOCUS_SETTLE_NS 1000000000uLL
 static WinMruEntry     g_wins_target;
+static WinMruEntry     g_wins_target_before;  // the switch `g_wins_target` replaced
 static id              g_mru_obs = nil;
 static id              g_mru_left_obs = nil;
 
@@ -184,26 +185,6 @@ static void wins_init_once(void) {
             }
         }];
     });
-}
-
-static void wins_target_set(uint32_t wid, pid_t pid) {
-    pthread_mutex_lock(&g_mru_mu);
-    g_wins_target = (WinMruEntry){ .pid = pid, .wid = wid, .stamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) };
-    pthread_mutex_unlock(&g_mru_mu);
-}
-
-// Another app coming forward means the user moved on from the target.
-static void wins_target_settle(pid_t activated) {
-    pthread_mutex_lock(&g_mru_mu);
-    if (g_wins_target.pid != activated) g_wins_target = (WinMruEntry){0};
-    pthread_mutex_unlock(&g_mru_mu);
-}
-
-static WinMruEntry wins_target_get(uint64_t now) {
-    pthread_mutex_lock(&g_mru_mu);
-    WinMruEntry t = g_wins_target;
-    pthread_mutex_unlock(&g_mru_mu);
-    return t.pid > 0 && now - t.stamp < WINS_FOCUS_SETTLE_NS ? t : (WinMruEntry){0};
 }
 
 static void wins_ensure_init(void) {
@@ -455,8 +436,9 @@ uint64_t switchblade_mac_windows_action(uint64_t host, uint64_t wid, uint64_t pi
             }
 
             if (op == SWITCHBLADE_WIN_OP_FOCUS) {
-                if (!app.isHidden && wins_front_window(pid, wid32)) {
+                if (!app.isHidden && wins_front_window(pid, wid32) && wins_shown_or_replaced(pid, wid32)) {
                     wins_mru_bump_win(wid32, pid);
+                    wins_keep_in_front(pid, wid32);
                     return;
                 }
                 AXUIElementRef win = wins_find_ax_window(pid, wid32);

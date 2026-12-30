@@ -296,9 +296,12 @@ static void wins_make_key(ProcessSerialNumber *psn, uint32_t wid) {
 
 // Asks WindowServer to front one window, which also moves to its Space. False when the window is
 // minimized or unknown to WindowServer, which Accessibility handles.
+static AXUIElementRef wins_find_ax_window_exact(pid_t pid, uint32_t wid32);
 static bool wins_front_window(pid_t pid, uint32_t wid) {
     if (!g_wins_front || wid == 0u || wid >= 0x80000000u) return false;
+    // Without its element the window cannot be raised alone, and its app's other windows come along.
     AXUIElementRef win = wins_ax_copy_known(pid, wid);
+    if (!win) win = wins_find_ax_window_exact(pid, wid);
     if (win) AXUIElementSetMessagingTimeout(win, 0.15f);
     bool ok = false;
     if (!win || !wins_ax_is_bool_true(win, kAXMinimizedAttribute)) {
@@ -313,6 +316,84 @@ static bool wins_front_window(pid_t pid, uint32_t wid) {
     }
     if (win) CFRelease(win);
     return ok;
+}
+
+// True when the target replaced a switch to `pid` before macOS can have settled it. Needs g_mru_mu.
+static bool wins_target_is_quick(pid_t pid) {
+    return g_wins_target_before.pid == pid && g_wins_target.stamp - g_wins_target_before.stamp < WINS_FOCUS_SETTLE_NS;
+}
+
+static void wins_target_set(uint32_t wid, pid_t pid) {
+    pthread_mutex_lock(&g_mru_mu);
+    g_wins_target_before = g_wins_target;
+    g_wins_target = (WinMruEntry){ .pid = pid, .wid = wid, .stamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) };
+    pthread_mutex_unlock(&g_mru_mu);
+}
+
+// Another app coming forward means the user moved on from the target, unless it is the late arrival of
+// the switch the target replaced.
+static void wins_target_settle(pid_t activated) {
+    pthread_mutex_lock(&g_mru_mu);
+    if (g_wins_target.pid != activated && !wins_target_is_quick(activated)) g_wins_target = (WinMruEntry){0};
+    pthread_mutex_unlock(&g_mru_mu);
+}
+
+static WinMruEntry wins_target_get(uint64_t now) {
+    pthread_mutex_lock(&g_mru_mu);
+    WinMruEntry t = g_wins_target;
+    pthread_mutex_unlock(&g_mru_mu);
+    return t.pid > 0 && now - t.stamp < WINS_FOCUS_SETTLE_NS ? t : (WinMruEntry){0};
+}
+
+static bool wins_is_on_screen(uint32_t wid) {
+    CFArrayRef info = CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, wid);
+    bool shown = false;
+    if (info && CFArrayGetCount(info) > 0) {
+        CFBooleanRef on = CFDictionaryGetValue(CFArrayGetValueAtIndex(info, 0), kCGWindowIsOnscreen);
+        shown = on && CFBooleanGetValue(on);
+    }
+    if (info) CFRelease(info);
+    return shown;
+}
+
+// The stamp of the switch to this window, or 0 once another switch or app replaced it.
+static uint64_t wins_target_stamp(pid_t pid, uint32_t wid) {
+    pthread_mutex_lock(&g_mru_mu);
+    uint64_t stamp = g_wins_target.pid == pid && g_wins_target.wid == wid ? g_wins_target.stamp : 0u;
+    pthread_mutex_unlock(&g_mru_mu);
+    return stamp;
+}
+
+// WindowServer does not move to the Space of a window that was never shown: its app becomes active
+// while the display stays where it was. True once `wid` is on screen, or when another switch replaced
+// this one; false when only activating the app will show it.
+#define WINS_SHOW_WAIT_MS 400u
+static bool wins_shown_or_replaced(pid_t pid, uint32_t wid) {
+    for (uint32_t waited = 0u; ; waited += 20u) {
+        if (wins_is_on_screen(wid) || !wins_target_stamp(pid, wid)) return true;
+        if (waited >= WINS_SHOW_WAIT_MS) return false;
+        usleep(20000);
+    }
+}
+
+// A switch back during a Space animation loses: macOS ends the animation on the window it was going
+// to. Ask again until the settle time is over.
+#define WINS_KEEP_STEP_MS 200
+static void wins_keep_in_front_step(pid_t pid, uint32_t wid, uint64_t stamp) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, WINS_KEEP_STEP_MS * NSEC_PER_MSEC), g_wins_action_q, ^{
+        if (wins_target_stamp(pid, wid) != stamp
+            || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - stamp >= WINS_FOCUS_SETTLE_NS) return;
+        if (!wins_is_on_screen(wid)) (void)wins_front_window(pid, wid);
+        wins_keep_in_front_step(pid, wid, stamp);
+    });
+}
+
+static void wins_keep_in_front(pid_t pid, uint32_t wid) {
+    pthread_mutex_lock(&g_mru_mu);
+    bool quick = g_wins_target_before.pid > 0 && wins_target_is_quick(g_wins_target_before.pid);
+    pthread_mutex_unlock(&g_mru_mu);
+    uint64_t stamp = quick ? wins_target_stamp(pid, wid) : 0u;
+    if (stamp) wins_keep_in_front_step(pid, wid, stamp);
 }
 
 // Marks the window a switch just asked for as the one in front, ahead of every reported window.

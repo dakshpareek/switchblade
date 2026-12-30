@@ -67,6 +67,7 @@ it (see [Current limits](#current-limits)).
 | Plugin | Description | Install |
 | --- | --- | --- |
 | [No as a Service](https://github.com/matholamew/switchblade-no-as-a-service) | Get a random reason to say no. | `switchblade ext install github:matholamew/switchblade-no-as-a-service` |
+| [Unicode Symbols](https://github.com/bojanstef/switchblade-unicode) | Offline fuzzy search for all 40,510 Unicode 17.0 characters. | `switchblade ext install github:bojanstef/switchblade-unicode` |
 
 Browse more on GitHub under the [`switchblade-plugin`](https://github.com/topics/switchblade-plugin)
 topic. To share a plugin, tag your repository with `switchblade-plugin`, or

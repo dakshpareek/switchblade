@@ -701,7 +701,7 @@ pub layer OnbIconSpy: System needs { OnbIconSpyControl } {
     fn sysmon_read(host: HostHandle) -> str { let _ = host; "" }
     fn list_processes_raw(host: HostHandle) -> str { let _ = host; "" }
     fn kill_process(host: HostHandle, pid: u32, force: bool) -> bool { let _ = host; let _ = pid; let _ = force; true }
-    fn storage_scan(host: HostHandle, path: str) -> u64 { let _ = host; let _ = path; 0 }
+    fn storage_scan(host: HostHandle, path: str, refresh: bool) -> u64 { let _ = host; let _ = path; let _ = refresh; 0 }
     fn storage_read(host: HostHandle) -> str { let _ = host; "" }
     fn storage_trash(host: HostHandle, records: str) -> u64 { let _ = host; let _ = records; 0 }
     fn uninstall_scan(host: HostHandle, app_path: str) -> u64 { let _ = host; let _ = app_path; 0 }

@@ -41,7 +41,7 @@ static void wl_kbd_leave(void *d, struct wl_keyboard *k, uint32_t ser, struct wl
     // libwayland delivers sf == NULL for an in-flight leave of an already-destroyed surface.
     if (!sf || sf != s->wl_surf) return;
     sb_sh_wl_repeat_stop(&s->wl_rep);
-    sb_sh_xkb_compose_reset(s);
+    sb_sh_xkb_compose_reset(s); sb_sh_wl_clip_on_blur(s);
     sb_sh_focus_on_leave(&s->focus, sb_sh_mono_ns(), s->daemon_mode, s->visible, s->shown_at_ns);
 }
 static void wl_kbd_key(void *data, struct wl_keyboard *k, uint32_t ser, uint32_t t, uint32_t key, uint32_t state) {

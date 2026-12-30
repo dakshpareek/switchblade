@@ -45,7 +45,7 @@ priv fn app_storage_resume(mut st: LauncherState, mut vs: LauncherViewState, hos
     st.selected = st.storage.cleanup.selection
     st.scroll_y = st.storage.cleanup.scroll
     LauncherViewState.clear_pointer(mut vs)
-    if st.storage.page.status == StorageStatus.Scanning { app_storage_request(mut st, host, now_epoch_s()) }
+    if st.storage.page.status == StorageStatus.Scanning { app_storage_request(mut st, host, now_epoch_s(), false) }
     st.dirty = true
 }
 

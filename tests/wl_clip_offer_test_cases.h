@@ -83,7 +83,20 @@ static bool mock_offer_receive(void *ctx, uint64_t expected_gen, const char *mim
         return true;
     }
 
-    if (strcmp(mime, "image/png") == 0 && m->stream_png_len > 0) {
+    // Require exact MIME spelling to match one of the offered lines, like a real source app.
+    bool exact_offered = false;
+    size_t mlen = strlen(mime);
+    for (const char *p = m->snap.mimes; *p; ) {
+        const char *nl = strchr(p, '\n');
+        size_t llen = nl ? (size_t)(nl - p) : strlen(p);
+        if (llen == mlen && memcmp(p, mime, mlen) == 0) { exact_offered = true; break; }
+        if (!nl) break;
+        p = nl + 1;
+    }
+    if (!exact_offered) return false;
+
+    bool is_png = clip_ascii_eq_ci(mime, mlen, "image/png");
+    if (is_png && m->stream_png_len > 0) {
         MockOfferWriterArg *wa = (MockOfferWriterArg *)calloc(1, sizeof(*wa));
         CHECK(wa != NULL);
         wa->fd = fcntl(write_fd, F_DUPFD_CLOEXEC, 0);
@@ -94,8 +107,8 @@ static bool mock_offer_receive(void *ctx, uint64_t expected_gen, const char *mim
         return true;
     }
 
-    const uint8_t *src = (strcmp(mime, "image/png") == 0) ? m->png_data : m->text_data;
-    size_t len = (strcmp(mime, "image/png") == 0) ? m->png_len : m->text_len;
+    const uint8_t *src = is_png ? m->png_data : m->text_data;
+    size_t len = is_png ? m->png_len : m->text_len;
     size_t off = 0;
     while (src && off < len) {
         ssize_t w = write(write_fd, src + off, len - off);
@@ -159,8 +172,9 @@ static void test_wl_data_device_offer_poll(const char *root) {
     uint8_t png1[64] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
     png1[19] = 12; png1[23] = 34; png1[30] = 0xAA;
 
-    // 1. No offer yet (gen == 0): skips poll, 0 wl-paste spawns, 0 receives.
+    // 1. No offer yet (gen == 0): hidden startup clipboard_sync and polls skip wl-paste (0 spawns).
     unlink(logp);
+    CHECK(switchblade_mac_clipboard_sync(1) == 1u);
     CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
     CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) == 0u);
     CHECK(m.receive_calls == 0 && count_lines(logp) == 0);
@@ -226,9 +240,13 @@ static void test_wl_data_device_offer_poll(const char *root) {
     static const char *const kSecrets[] = {
         "text/plain;charset=utf-8\nx-kde-passwordManagerHint\n",
         "text/plain;charset=utf-8\napplication/x-kde-passwordManagerHint\n",
+        "text/plain;charset=utf-8\nX-KDE-PASSWORDMANAGERHINT\n",
+        "text/plain;charset=utf-8\napplication/X-Kde-PasswordManagerHint\n",
         "text/plain;charset=utf-8\norg.keepassxc.ClipboardEntry\n",
+        "text/plain;charset=utf-8\nORG.KEEPASSXC.CLIPBOARDENTRY\n",
         "text/plain;charset=utf-8\ncom.agilebits.onepassword\n",
         "image/png\norg.nspasteboard.ConcealedType\n",
+        "IMAGE/PNG\nOrg.NSPasteboard.ConcealedType\n",
     };
     for (size_t i = 0; i < sizeof(kSecrets) / sizeof(kSecrets[0]); i++) {
         rc_before = m.receive_calls;
@@ -298,7 +316,161 @@ static void test_wl_data_device_offer_poll(const char *root) {
     CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
     CHECK(count_lines(logp) == 0);
 
-    // 16. SWITCHBLADE_WL_PASTE_POLL=1 still uses wl-paste when explicitly requested.
+    // 16. Blur (gen == 0) skips reading while unfocused and preserves text and PNG dedup hashes.
+    m.text_data = (const uint8_t *)"keep-on-blur"; m.text_len = 12;
+    mock_offer_set(&m, 31, true, false, "text/plain;charset=utf-8\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 12u);
+    rc_before = m.receive_calls;
+    mock_offer_set(&m, 0, false, false, "");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) == 0u);
+    CHECK(m.receive_calls == rc_before);
+    mock_offer_set(&m, 32, true, false, "text/plain;charset=utf-8\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+
+    uint8_t png3[64] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+    png3[19] = 7; png3[23] = 8; png3[30] = 0xCC;
+    m.png_data = png3; m.png_len = sizeof(png3);
+    mock_offer_set(&m, 33, true, false, "image/png\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) > 0u);
+    rc_before = m.receive_calls;
+    mock_offer_set(&m, 0, false, false, "");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) == 0u);
+    CHECK(m.receive_calls == rc_before);
+    mock_offer_set(&m, 34, true, false, "image/png\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) == 0u);
+    // By contrast, selection(NULL) (gen > 0, has_offer == false) clears the PNG dedup hash.
+    mock_offer_set(&m, 35, false, false, "");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    mock_offer_set(&m, 36, true, false, "image/png\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) > 0u);
+
+    // 17. Mixed-case MIME matching preserves exact offered spelling on receive() and sync().
+    m.text_data = (const uint8_t *)"mixed-text"; m.text_len = 10;
+    mock_offer_set(&m, 37, true, false, "TEXT/PLAIN\ntext/plain; charset=UTF-8\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 10u);
+    CHECK(strcmp(m.last_mime, "text/plain; charset=UTF-8") == 0);
+
+    uint8_t png4[64] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+    png4[19] = 9; png4[23] = 10; png4[30] = 0xDD;
+    m.png_data = png4; m.png_len = sizeof(png4);
+    mock_offer_set(&m, 38, true, false, "image/PNG\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) > 0u);
+    CHECK(strcmp(m.last_mime, "image/PNG") == 0);
+
+    uint8_t png5[64] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+    png5[19] = 11; png5[23] = 12; png5[30] = 0xEE;
+    m.png_data = png5; m.png_len = sizeof(png5);
+    mock_offer_set(&m, 39, true, false, "IMAGE/PNG\n");
+    CHECK(switchblade_mac_clipboard_sync(1) == 1u);
+    CHECK(strcmp(m.last_mime, "IMAGE/PNG") == 0);
+    mock_offer_set(&m, 40, true, false, "IMAGE/PNG\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) == 0u);
+
+    // 18. Resuming history after oversize text or oversize PNG (including re-copying prior items).
+    m.text_data = (const uint8_t *)"prev"; m.text_len = 4;
+    mock_offer_set(&m, 41, true, false, "text/plain;charset=utf-8\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 4u);
+    m.text_data = (const uint8_t *)"0123456789abcdef"; m.text_len = 16;
+    mock_offer_set(&m, 42, true, false, "text/plain;charset=utf-8\n");
+    CHECK(switchblade_mac_clipboard_poll(1, small, sizeof(small)) == 0u);
+    m.text_data = (const uint8_t *)"prev"; m.text_len = 4;
+    mock_offer_set(&m, 43, true, false, "text/plain;charset=utf-8\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 4u);
+
+    // Prior PNG -> paired (oversize text + other PNG) -> re-copy prior PNG.
+    m.png_data = png1; m.png_len = sizeof(png1);
+    mock_offer_set(&m, 44, true, false, "image/png\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) > 0u);
+    m.text_data = (const uint8_t *)"0123456789abcdef"; m.text_len = 16;
+    m.png_data = png2; m.png_len = sizeof(png2);
+    mock_offer_set(&m, 45, true, false, "text/plain;charset=utf-8\nimage/png\n");
+    CHECK(switchblade_mac_clipboard_poll(1, small, sizeof(small)) == 0u);
+    rc_before = m.receive_calls;
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) == 0u);
+    CHECK(m.receive_calls == rc_before);
+    m.png_data = png1; m.png_len = sizeof(png1);
+    mock_offer_set(&m, 46, true, false, "image/png\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) > 0u);
+
+    // Oversize PNG -> immediately re-copy prior PNG (inside 2s backoff) -> oversize PNG -> small text.
+    mock_offer_set(&m, 47, true, false, "image/png\n");
+    m.stream_png_len = (16u * 1024u * 1024u) + 4096u;
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) == 0u);
+    mock_offer_join(&m);
+    m.png_data = png1; m.png_len = sizeof(png1);
+    mock_offer_set(&m, 48, true, false, "image/png\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) > 0u);
+
+    mock_offer_set(&m, 49, true, false, "image/png\n");
+    m.stream_png_len = (16u * 1024u * 1024u) + 4096u;
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) == 0u);
+    mock_offer_join(&m);
+    m.text_data = (const uint8_t *)"after-big-png"; m.text_len = 13;
+    mock_offer_set(&m, 50, true, false, "text/plain;charset=utf-8\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 13u);
+
+    // Oversize text -> paired (empty text + PNG) where poll_image runs before poll_text.
+    m.text_data = (const uint8_t *)"0123456789abcdef"; m.text_len = 16;
+    mock_offer_set(&m, 51, true, false, "text/plain;charset=utf-8\n");
+    CHECK(switchblade_mac_clipboard_poll(1, small, sizeof(small)) == 0u);
+    m.text_data = (const uint8_t *)""; m.text_len = 0;
+    m.png_data = png2; m.png_len = sizeof(png2);
+    mock_offer_set(&m, 52, true, false, "text/plain;charset=utf-8\nimage/png\n");
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) == 0u);
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) > 0u);
+
+    // 19. No wl-paste on PATH and no DISPLAY: native offer path still works for sync, text, and PNG.
+    char emptybin[256];
+    snprintf(emptybin, sizeof(emptybin), "%s/emptybin", root);
+    CHECK(mkdir(emptybin, 0700) == 0);
+    setenv("PATH", emptybin, 1);
+    unsetenv("DISPLAY");
+    mock_offer_set(&m, 0, false, false, "");
+    CHECK(switchblade_mac_clipboard_sync(1) == 1u);
+    m.text_data = (const uint8_t *)"no-helper-text"; m.text_len = 14;
+    mock_offer_set(&m, 53, true, false, "text/plain;charset=utf-8\n");
+    n = switchblade_mac_clipboard_poll(1, buf, sizeof(buf));
+    CHECK(n == 14u && memcmp(buf, "no-helper-text", 14u) == 0);
+    m.png_data = png3; m.png_len = sizeof(png3);
+    mock_offer_set(&m, 54, true, false, "image/png\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    CHECK(switchblade_mac_clipboard_poll_image(1, (const uint8_t *)imgs, strlen(imgs), out, sizeof(out)) > 0u);
+    m.text_data = (const uint8_t *)"no-helper-sync"; m.text_len = 14;
+    mock_offer_set(&m, 55, true, false, "text/plain;charset=utf-8\n");
+    CHECK(switchblade_mac_clipboard_sync(1) == 1u);
+    mock_offer_set(&m, 56, true, false, "text/plain;charset=utf-8\n");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    // Data-control compositor, unset WAYLAND_DISPLAY, and forced wl-paste stay off the offer path.
+    m.text_data = (const uint8_t *)"ignored"; m.text_len = 7;
+    mock_offer_set(&m, 57, true, false, "text/plain;charset=utf-8\n");
+    rc_before = m.receive_calls;
+    g_test_wl_no_dc = false;
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    g_test_wl_no_dc = true;
+    unsetenv("WAYLAND_DISPLAY");
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    setenv("WAYLAND_DISPLAY", "wayland-offer-test", 1);
+    setenv("SWITCHBLADE_WL_PASTE_POLL", "1", 1);
+    CHECK(switchblade_mac_clipboard_poll(1, buf, sizeof(buf)) == 0u);
+    unsetenv("SWITCHBLADE_WL_PASTE_POLL");
+    CHECK(m.receive_calls == rc_before);
+    setenv("PATH", bin, 1);
+    CHECK(count_lines(logp) == 0);
+
+    // 20. SWITCHBLADE_WL_PASTE_POLL=1 still uses wl-paste when explicitly requested.
     setenv("SWITCHBLADE_WL_PASTE_POLL", "1", 1);
     sleep_ms(135);
     n = switchblade_mac_clipboard_poll(1, buf, sizeof(buf));
@@ -306,7 +478,11 @@ static void test_wl_data_device_offer_poll(const char *root) {
     CHECK(count_lines(logp) > 0);
     unsetenv("SWITCHBLADE_WL_PASTE_POLL");
 
+    // 21. Even before an offer provider is registered, no_data_control sync skips spawning wl-paste.
     os_lin_wl_offer_register(NULL, NULL);
+    unlink(logp);
+    CHECK(switchblade_mac_clipboard_sync(1) == 1u);
+    CHECK(count_lines(logp) == 0);
     g_test_wl_no_dc = false;
     unsetenv("WAYLAND_DISPLAY");
     if (old_path[0]) setenv("PATH", old_path, 1);

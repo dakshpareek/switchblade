@@ -4,7 +4,7 @@
 
 ## Requirements and download
 
-Current stable release: 0.1.20.
+Current stable release: 0.1.21.
 
 - macOS 15 or later on Apple Silicon. Signed, notarized and updated in the background. About 12 MB installed.
   - [Disk image, 9.7 MB](https://anoma.ly/release/switchblade/desktop/stable/macos-arm64-dmg)

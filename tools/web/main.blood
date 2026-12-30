@@ -169,7 +169,7 @@ layer PageMachine: switchblade.System needs { Browser } {
     fn sysmon_read(_host: switchblade.HostHandle) -> str { "" }
     fn list_processes_raw(_host: switchblade.HostHandle) -> str { "" }
     fn kill_process(_host: switchblade.HostHandle, _pid: u32, _force: bool) -> bool { true }
-    fn storage_scan(_host: switchblade.HostHandle, _path: str) -> u64 { 0 }
+    fn storage_scan(_host: switchblade.HostHandle, _path: str, _refresh: bool) -> u64 { 0 }
     fn storage_read(_host: switchblade.HostHandle) -> str { "" }
     fn storage_trash(_host: switchblade.HostHandle, _records: str) -> u64 { 0 }
     fn uninstall_scan(_host: switchblade.HostHandle, _app_path: str) -> u64 { 0 }
@@ -497,7 +497,11 @@ priv fn scan_begin(mut s: Session) needs { Browser } {
 /// Feeds the next partial tally through the same parser the native scanner uses.
 priv fn scan_beat(mut s: Session) needs { Browser } {
     if s.scan_ms < 0.0 { return () }
-    if !(s.st.mode is switchblade.ViewMode.Storage) || s.st.storage.parents.len() > 0 {
+    if !(s.st.mode is switchblade.ViewMode.Storage) || s.st.storage.parents.len() > 0 || s.st.storage.background is .Some {
+        if s.st.storage.background is .Some {
+            s.st.storage.background = .None
+            s.st.storage.request = 0
+        }
         s.scan_ms = -1.0
         return ()
     }

@@ -1,6 +1,7 @@
 // External Metal texture slot bridges (Camera Mirror slot 1) & thumb slots
 // (libs/switchblade_host/mac/desktop_slots_mac.m).
 #include "desktop_internal.h"
+#include "panel_placement.h"
 #include <string.h>
 
 uint64_t switchblade_mac_resolve_thumb(
@@ -168,5 +169,13 @@ uint64_t switchblade_mac_sync_frame(uint64_t host) {
     if (d->thumbs) {
         switchblade_thumbs_sync(d->thumbs);
     }
+    return 1uLL;
+}
+
+// Takes effect with the next switchblade_mac_set_panel_height or show.
+uint64_t switchblade_mac_set_panel_width(uint64_t host, uint64_t w_pt) {
+    SwitchbladeDesktop *d = desktop_for(host);
+    if (!d || w_pt < 750uLL || w_pt > PANEL_MAX_W_PT) return 0;
+    d->w_pt = (uint32_t)w_pt;
     return 1uLL;
 }

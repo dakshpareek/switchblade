@@ -6,6 +6,7 @@ namespace switchblade
 pub service Panel {
     fn set_visible(host: HostHandle, visible: bool)
     fn set_window_level(host: HostHandle, level: ui.WindowLevel) -> bool
+    fn set_width(host: HostHandle, w_pt: u64)
     fn set_height(host: HostHandle, h_pt: u64, sync_tx: bool)
     fn poll(host: HostHandle, wait_ms: u64, mut ev_buf: [ui.HostEvent]) -> u64
     fn should_suppress_blur(host: HostHandle) -> bool
@@ -39,6 +40,10 @@ pub layer Panel.Live: Panel needs { ui.WindowHost, switchblade_host.DesktopHost 
 
     fn set_window_level(host: HostHandle, level: ui.WindowLevel) -> bool {
         host.raw != 0 && ui.WindowHost.set_window_level(host.raw, level.bits()) == 1
+    }
+
+    fn set_width(host: HostHandle, w_pt: u64) {
+        if host.raw != 0 { let _ = switchblade_host.DesktopHost.set_panel_width(host.raw, w_pt) }
     }
 
     fn set_height(host: HostHandle, h_pt: u64, sync_tx: bool) {

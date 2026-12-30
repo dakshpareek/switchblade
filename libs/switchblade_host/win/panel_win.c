@@ -429,6 +429,8 @@ uint64_t switchblade_mac_on_set_visible(uint64_t host, uint64_t visible) {
 // Switchblade's panel width is constant in logical points; the host only resizes the height.
 #define SB_PANEL_W_PT 750u
 
+uint64_t switchblade_mac_set_panel_width(uint64_t host, uint64_t w_pt) { (void)host; (void)w_pt; return 0; }
+
 uint64_t switchblade_mac_set_panel_height(uint64_t host, uint64_t h_pt, uint64_t sync_tx) {
     (void)sync_tx;
     if (h_pt < 56u) h_pt = 56u;

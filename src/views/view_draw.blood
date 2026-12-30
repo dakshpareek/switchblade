@@ -300,7 +300,7 @@ priv fn view_emit_icon(
 }
 
 pub fn view_emit_glass_card(mut vs: LauncherViewState, glass: GlassConfig, backed: bool, radius: f32, full_clip: ui.Rect) {
-    let rect = ui.Rect { x: 0.0, y: 0.0, w: PANEL_W, h: full_clip.h }
+    let rect = ui.Rect { x: 0.0, y: 0.0, w: full_clip.w, h: full_clip.h }
     if backed {
         let s = vs.th.surface(Surface.Raised, State.Rest)
         let y: f32 = 0.2289746 * s.r + 0.6917385 * s.g + 0.0792869 * s.b

@@ -331,7 +331,7 @@ uint64_t switchblade_mac_set_panel_height(uint64_t host, uint64_t h_pt, uint64_t
     SwitchbladeDesktop *d = desktop_for(host);
     if (!d) return 0;
     if (h_pt < 56uLL) h_pt = 56uLL;
-    if (h_pt > 460uLL) h_pt = 460uLL;
+    if (h_pt > PANEL_MAX_H_PT) h_pt = PANEL_MAX_H_PT;
     uint32_t next_h = (uint32_t)h_pt;
     float ui_sc = blood_ui_ui_scale(host);
     CGFloat phys_w = round((CGFloat)d->w_pt * (CGFloat)ui_sc);
@@ -355,7 +355,7 @@ uint64_t switchblade_mac_set_panel_height(uint64_t host, uint64_t h_pt, uint64_t
         d->h_pt = next_h;
         blood_ui_set_logical_size(host, d->w_pt, next_h);
         CGFloat top_y = f.origin.y + f.size.height;
-        NSRect nf = NSMakeRect(f.origin.x, top_y - phys_h, phys_w, phys_h);
+        NSRect nf = NSMakeRect(f.origin.x + round((f.size.width - phys_w) / 2), top_y - phys_h, phys_w, phys_h);
         if (sync_tx != 0uLL) {
             // Keep the resize inside the thread's open implicit CATransaction (no premature
             // commit!) so the immediately following presentsWithTransaction Metal drawable

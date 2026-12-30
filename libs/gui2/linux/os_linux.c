@@ -738,6 +738,7 @@ uint64_t switchblade_mac_set_hotkey_recorder(uint64_t host, uint64_t enabled);
 uint64_t switchblade_mac_set_summon_keys(uint64_t h, uint64_t k, uint64_t m) { (void)h;(void)k;(void)m; return 0; }
 uint64_t switchblade_mac_set_cmd_tab_switcher(uint64_t h, uint64_t e) { (void)h;(void)e; return 0; }
 uint64_t switchblade_mac_windows_request(uint64_t h) { (void)h; return 0; }
+uint64_t switchblade_mac_set_panel_width(uint64_t h, uint64_t w_pt) { (void)h; (void)w_pt; return 0; }
 uint64_t switchblade_mac_window_preview(uint64_t h, uint64_t index, uint64_t wid, uint64_t pid) {
     (void)h; (void)index; (void)wid; (void)pid; return 0;
 }

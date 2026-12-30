@@ -173,7 +173,10 @@ priv fn app_present(host: HostHandle, mut st: LauncherState, mut vs: LauncherVie
     host_weather_sync(host, mut st, t_ns)
     app_encode_frame(mut st, mut vs, t_ns)
     let want_h = vs.panel_h.round().to_u64()
-    if want_h != vs.host_panel_h {
+    let want_w = vs.panel_w.round().to_u64()
+    if want_h != vs.host_panel_h || want_w != vs.host_panel_w {
+        if want_w != vs.host_panel_w { host_set_panel_width(host, want_w) }
+        vs.host_panel_w = want_w
         host_set_panel_height(host, want_h, true)
         vs.host_panel_h = want_h
     }
@@ -335,7 +338,7 @@ priv fn app_dispatch_event(mut st: LauncherState, mut vs: LauncherViewState, hos
             if st.visible {
                 let px = ev.a.to_f32() / 16.0
                 let py = ev.b.to_f32() / 16.0
-                let inside = px >= 0.0 && px <= PANEL_W && py >= 0.0 && py <= PANEL_H
+                let inside = px >= 0.0 && px <= vs.panel_w && py >= 0.0 && py <= std.num.max(vs.panel_h, PANEL_H)
                 if app_scrollbar_drag_move(mut st, mut vs, py, latest_t) {
                     if st.mode is ViewMode.Schedule { app_maybe_extend_schedule(mut st, host) }
                 } else if st.mode is ViewMode.Weather && !(st.scenery.drag is WeatherDrag.None) {

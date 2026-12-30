@@ -147,6 +147,12 @@ priv fn focused_compact_height(has_widgets: bool, pinned_n: u64) -> f32 {
     }
 }
 
+/// Target panel width: `PANEL_W` except for the window switcher grid.
+@budget(max_heap_allocs: 0)
+priv fn app_target_panel_width(st: LauncherState) -> f32 {
+    if !st.overlay.actions.open && st.overlay.card is PanelCard.None && windows_switcher_grid(st) is .Some(g) { g.w } else { PANEL_W }
+}
+
 /// Target panel height for the active launcher state: compact in Focused Search rest, else `PANEL_H`.
 @budget(max_heap_allocs: 0)
 priv fn app_target_panel_height(st: LauncherState) -> f32 {

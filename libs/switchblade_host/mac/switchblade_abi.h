@@ -250,6 +250,7 @@ extern "C" {
 // Panel lifecycle, Knobs HUD, blur guards, drag, headless CLI, active text measurement.
 uint64_t switchblade_mac_attach_panel(uint64_t host, uint64_t corner_radius_q4, uint64_t start_hidden);
 uint64_t switchblade_mac_on_set_visible(uint64_t host, uint64_t visible);
+uint64_t switchblade_mac_set_panel_width(uint64_t host, uint64_t w_pt);
 uint64_t switchblade_mac_set_panel_height(uint64_t host, uint64_t h_pt, uint64_t sync_tx);
 uint64_t switchblade_mac_detach_panel(uint64_t host);
 uint64_t switchblade_mac_should_suppress_blur(uint64_t host);

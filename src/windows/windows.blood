@@ -85,6 +85,8 @@ pub struct WindowsState {
     /// True while the user is holding Cmd (macOS) or Alt (Windows) during an opt-in app-switcher
     /// gesture: releasing it focuses the selected window and hides the panel unless pinned open.
     pub cmd_tab_hold: bool = false
+    /// The held gesture draws the Icons or Window Previews grid, which has its own order.
+    pub grid: bool = false
     pub show_after_ns: u64 = 0
     /// When non-zero, filters to windows belonging to this process (Cmd+` same-app switcher).
     pub same_app_pid: u64 = 0
@@ -216,6 +218,47 @@ priv fn windows_filter(items: Vec<OpenWindow>, query: str, same_app_pid: u64) ->
     out
 }
 
+/// Minimized windows and windows of hidden apps have no picture: the grid keeps them in a row below.
+@budget(max_heap_allocs: 0)
+pub fn OpenWindow.tucked(w: OpenWindow) -> bool { w.minimized || w.hidden_app }
+
+/// The grid's order: open windows by last use, then the window in front, then tucked ones.
+priv fn windows_grid_order(items: Vec<OpenWindow>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let current: Option<u64> = .None
+    for i: u64 in 0..items.len() {
+        if items[i].tucked() { continue }
+        if current is .None && items[i].frontmost_app && items[i].on_screen { current = .Some(i) } else { out.push(i) }
+    }
+    if current is .Some(i) { out.push(i) }
+    for i: u64 in 0..items.len() {
+        if items[i].tucked() { out.push(i) }
+    }
+    out
+}
+
+@budget(max_heap_allocs: 0)
+priv fn windows_grid_held(w: WindowsState) -> bool { w.grid && w.cmd_tab_hold && w.same_app_pid == 0 }
+
+/// Rebuild `filtered` for `query`, in the order the active presentation shows.
+priv fn windows_refilter(mut w: WindowsState, query: str) {
+    w.filtered = if windows_grid_held(w) && std.text.trim(query).len() == 0 {
+        windows_grid_order(w.items)
+    } else {
+        windows_filter(w.items, query, w.same_app_pid)
+    }
+}
+
+/// The row `steps` Cmd+Tab presses select in a fresh gesture. A list starts from the window in front,
+/// which is its first row; the grid starts with the window used before it.
+priv fn windows_gesture_index(w: WindowsState, steps: i64) -> u64 {
+    let count = w.filtered.len()
+    if steps <= 0 || !windows_grid_held(w) || count < 2 { return windows_step_index(0, count, steps) }
+    let first = w.items[w.filtered[0]]
+    let only_current = first.frontmost_app && first.on_screen && !first.tucked() && w.items[w.filtered[1]].tucked()
+    windows_step_index(if only_current { 1 } else { 0 }, count, steps - 1)
+}
+
 /// Cyclic selection step used by Cmd+Tab (+1) and Cmd+Shift+Tab (-1).
 priv fn windows_step_index(cur: u64, count: u64, delta: i64) -> u64 {
     if count == 0 { return 0 }
@@ -302,13 +345,11 @@ WIN\t102\t2002\tcom.apple.Safari\tSafari\t/Applications/Safari.app\tFix search r
 WIN\t103\t2002\tcom.apple.Safari\tSafari\t/Applications/Safari.app\tAnalytics overview — Events this week\t1\t2
 WIN\t104\t2001\tcom.apple.Terminal\tTerminal\t/System/Applications/Utilities/Terminal.app\tDev server — Local workspace\t1\t3
 WIN\t105\t2002\tcom.apple.Safari\tSafari\t/Applications/Safari.app\tBlood language guide — Native layouts\t1\t4
-WIN\t106\t2003\tcom.apple.Notes\tNotes\t/System/Applications/Notes.app\tRelease checklist — December\t2\t5
+WIN\t106\t2004\tcom.apple.Maps\tMaps\t/System/Applications/Maps.app\tRoute to the station\t0\t5
+WIN\t107\t2005\tcom.apple.iCal\tCalendar\t/System/Applications/Calendar.app\tDecember\t0\t6
+WIN\t108\t2003\tcom.apple.Notes\tNotes\t/System/Applications/Notes.app\tRelease checklist — December\t2\t7
+WIN\t109\t2006\tcom.apple.Music\tMusic\t/System/Applications/Music.app\tFocus playlist\t2\t8
+WIN\t110\t2007\tcom.apple.Photos\tPhotos\t/System/Applications/Photos.app\tLibrary\t2\t9
 ")
-    WindowsState {
-        status: WindowsStatus.Ready,
-        filtered: windows_filter(items, "", 0),
-        items,
-        selected: 1,
-        cmd_tab_hold: true,
-    }
+    WindowsState { status: WindowsStatus.Ready, filtered: windows_grid_order(items), items, cmd_tab_hold: true, grid: true }
 }

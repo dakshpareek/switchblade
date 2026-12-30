@@ -384,16 +384,13 @@ priv fn materialize_host_media(
             let packed = if host != 0 { switchblade_host.DesktopHost.window_preview(host, preview_count, wid, pid) } else { 0 }
             preview_count = preview_count + 1
             if unpack_thumb_handle(packed) is .Some((img, pw, ph)) {
-                let scale = std.num.min(rect.w / pw.to_f32(), rect.h / ph.to_f32())
-                let w = pw.to_f32() * scale
-                let h = ph.to_f32() * scale
-                let dest = ui.Rect { x: rect.x + (rect.w - w) * 0.5, y: rect.y + (rect.h - h) * 0.5, w, h }
+                let (dest, u1, v1) = switcher_picture_fit(rect, pw.to_f32(), ph.to_f32())
                 let flags: u32 = if fb.clips.len() < ui.MAX_CLIPS {
                     let idx = fb.clips.len().to_u32()
-                    fb.clips.push(ui.clip_rect_rounded(ui.slab.clip_to(clip, dest), 5.0, 5.0, 5.0, 5.0))
+                    fb.clips.push(ui.clip_rect_rounded(ui.slab.clip_to(clip, dest), 6.0, 6.0, 6.0, 6.0))
                     ui.IMAGE_CLIP_INDEX | (idx << 16u32)
                 } else { 0 }
-                encode_image_uv(mut fb, dest, clip, img, 0.0, 0.0, 1.0, 1.0, flags, 1.0)
+                encode_image_uv(mut fb, dest, clip, img, 0.0, 0.0, u1, v1, flags, 1.0)
             } else {
                 let fallback = ui.Rect { x: rect.x + (rect.w - 40.0) * 0.5, y: rect.y + (rect.h - 40.0) * 0.5, w: 40.0, h: 40.0 }
                 let path_len = ic.byte_len - (path_start + 1).to_u32()

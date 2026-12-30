@@ -96,6 +96,10 @@ pub struct LauncherViewState {
     pub panel_h_init: bool = false
     /// Last integer panel height pushed to `DesktopHost.set_panel_height`.
     pub host_panel_h: u64 = 0
+    /// Panel width of this frame; only the window switcher grid is wider than `PANEL_W`.
+    pub panel_w: f32 = PANEL_W
+    /// Last width pushed to `DesktopHost.set_panel_width`: the native panel starts at `PANEL_W`.
+    pub host_panel_w: u64 = 750
     /// Text-field rects last pushed to the host accessibility tree for I-beam cursor rects.
     pub host_text_fields: Vec<TextFieldSpec> = []
     /// Active critically damped spring segment driving `panel_h`.
@@ -332,7 +336,7 @@ priv fn view_drive_panel_height(
 ) -> (f32, bool) {
     vs.frame_snap = options.headless || options.reduced_motion || t_s <= 0.0
     vs.any_active = false
-    let clamped = std.num.clamp(target_h, COMPACT_SEARCH_H, PANEL_H)
+    let clamped = std.num.clamp(target_h, COMPACT_SEARCH_H, SWITCHER_MAX_H)
     if !spring_on || !vs.panel_h_init || options.headless || options.reduced_motion {
         vs.panel_h = clamped
         vs.panel_h_init = true
@@ -352,7 +356,7 @@ priv fn view_drive_panel_height(
         vs.panel_h_seg = segment_rest(clamped)
         (clamped, false)
     } else {
-        let cur = snap_half_pt(std.num.clamp(p.x, COMPACT_SEARCH_H, PANEL_H))
+        let cur = snap_half_pt(std.num.clamp(p.x, COMPACT_SEARCH_H, SWITCHER_MAX_H))
         vs.panel_h = cur
         vs.any_active = true
         (cur, true)

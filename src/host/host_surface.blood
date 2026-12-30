@@ -313,7 +313,12 @@ priv fn host_set_window_level(host: HostHandle, level: ui.WindowLevel) -> bool n
     Panel.set_window_level(host, level)
 }
 
-/// Resize the floating panel height in points (56..460) while keeping its top edge pinned.
+/// Set the panel width the next `host_set_panel_height` or show applies, keeping the panel centred.
+priv fn host_set_panel_width(host: HostHandle, w_pt: u64) needs { Panel } {
+    Panel.set_width(host, w_pt)
+}
+
+/// Resize the floating panel height in points (56..680) while keeping its top edge pinned.
 priv fn host_set_panel_height(host: HostHandle, h_pt: u64, sync_tx: bool) needs { Panel } {
     Panel.set_height(host, h_pt, sync_tx)
 }

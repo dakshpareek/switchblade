@@ -3,6 +3,10 @@
 #import <Foundation/NSGeometry.h>
 #include <math.h>
 
+// The window switcher grid is the only view larger than the 750 x 460 launcher.
+#define PANEL_MAX_W_PT 1050uLL
+#define PANEL_MAX_H_PT 680uLL
+
 static inline NSRect panel_placement(NSRect work, NSSize logical, CGFloat scale,
                                      NSRect current, NSRect *automatic) {
     CGFloat w = round(logical.width * scale);
@@ -10,7 +14,7 @@ static inline NSRect panel_placement(NSRect work, NSSize logical, CGFloat scale,
     // Reserve the expanded panel even for a one-line search. Keep the existing top
     // gap as a ceiling on large displays where the panel already sits higher.
     CGFloat free_x = fmax(0, NSWidth(work) - w);
-    CGFloat free_y = fmax(0, NSHeight(work) - round(460 * scale));
+    CGFloat free_y = fmax(0, NSHeight(work) - round(fmax(460, logical.height) * scale));
     CGFloat x = NSMinX(work) + round(free_x / 2);
     CGFloat top = NSMaxY(work) - round(fmin(free_y * 0.40, NSHeight(work) * 0.22));
 

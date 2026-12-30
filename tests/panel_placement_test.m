@@ -43,5 +43,11 @@ int main(void) {
     assert(NSEqualRects(frame, NSMakeRect(45, 66, 750, 460)));
     frame = panel_placement(work, compact, 1.5, frame, &automatic);
     assert(NSEqualRects(frame, NSMakeRect(20, 458, 1125, 84))); // oversized: keep search reachable
+
+    // The window switcher is wider and taller than the launcher: centred, and all of it on screen.
+    NSRect fresh = NSZeroRect;
+    work = NSMakeRect(0, 70, 1512, 880);
+    frame = panel_placement(work, NSMakeSize(PANEL_MAX_W_PT, PANEL_MAX_H_PT), 1, NSZeroRect, &fresh);
+    assert(NSContainsRect(work, frame) && NSMidX(frame) == NSMidX(work));
     return 0;
 }

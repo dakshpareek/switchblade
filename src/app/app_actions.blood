@@ -205,7 +205,7 @@ priv fn app_rebuild_rows(mut st: LauncherState, host: HostHandle) needs { AppSer
             st.live.tabs.selected = 0
         }
         ViewMode.Windows => {
-            st.live.windows.filtered = windows_filter(st.live.windows.items, st.query, st.live.windows.same_app_pid)
+            windows_refilter(mut st.live.windows, st.query)
             st.live.windows.selected = 0
         }
         ViewMode.MenuItems => st.live.menu_items.filtered = menu_items_filter(st.live.menu_items.items, st.query)

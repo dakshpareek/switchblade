@@ -105,34 +105,73 @@ priv fn switcher_test_state(appearance: WindowSwitcherAppearance, count: u64, se
     st.visible = true
     let items: Vec<OpenWindow> = []
     for i: u64 in 0..count { items.push(OpenWindow { wid: 200 + i, pid: 3000 + i, app: "Safari", title: "Window $i" }) }
-    st.live.windows = WindowsState { status: WindowsStatus.Ready, filtered: windows_filter(items, "", 0), items, selected, cmd_tab_hold: true }
+    st.live.windows = WindowsState { status: WindowsStatus.Ready, filtered: windows_grid_order(items), items, selected, cmd_tab_hold: true, grid: true }
     st.selected = selected
     st
 }
 
-test "switcher grid pages around the selection and every tile is hit where it is drawn" {
-    provide { AppTest } {
-        for appearance in [WindowSwitcherAppearance.Icons, WindowSwitcherAppearance.Previews] {
-            for count: u64 in 1..21 {
-                for selected: u64 in 0..count {
-                    let shown = windows_switcher_grid(switcher_test_state(appearance, count, selected))
-                    assert shown is .Some
-                    let g = shown ?? continue
-                    assert g.first <= selected && selected < g.end && g.end <= count && g.end - g.first <= g.capacity
-                    assert g.panel_height() <= PANEL_H
-                    for row in g.first..g.end {
-                        let r = g.tile(row)
-                        assert r.x >= SPINE_X - 0.01 && r.right() <= PANEL_W - SPINE_X + 0.01 && r.bottom() <= g.detail_y
-                        assert g.hit(r.x + r.w * 0.5, r.y + r.h * 0.5) == Option<u64>.Some(row)
-                    }
+test "switcher grid shows every window at once and every tile is hit where it is drawn" {
+    for previews in [false, true] {
+        for total: u64 in 1..61 {
+            for tucked: u64 in 0..std.num.min(total, 24) + 1 {
+                let g = WindowSwitcherGrid.fit(total - tucked, total, previews)
+                assert g.w >= PANEL_W && g.w <= SWITCHER_MAX_W
+                assert g.panel_height() <= SWITCHER_MAX_H + 0.01
+                for row in 0..total {
+                    let r = g.tile(row)
+                    assert r.w >= 20.0 && r.x >= SWITCHER_PAD - 0.01 && r.right() <= g.w - SWITCHER_PAD + 0.01 && r.bottom() <= g.detail_y + 0.01
+                    assert g.hit(r.x + r.w * 0.5, r.y + r.h * 0.5) == Option<u64>.Some(row)
                 }
             }
         }
+    }
+}
+
+test "switcher grid is only for a held Cmd+Tab in the Icons and Previews appearances" {
+    provide { AppTest } {
         assert windows_switcher_grid(switcher_test_state(WindowSwitcherAppearance.List, 6, 1)) is .None
         let st = switcher_test_state(WindowSwitcherAppearance.Icons, 6, 1)
+        assert windows_switcher_grid(st) is .Some
         st.live.windows.cmd_tab_hold = false
         assert windows_switcher_grid(st) is .None
     }
+}
+
+test "switcher grid puts the last used window first, the current one last, and minimized ones after" {
+    let demo = windows_switcher_demo()
+    let wids: Vec<u64> = []
+    for i in demo.filtered { wids.push(demo.items[i].wid) }
+    assert wids == [102, 103, 104, 105, 106, 107, 101, 108, 109, 110]
+    assert windows_gesture_index(demo, 1) == 0
+    assert windows_gesture_index(demo, 2) == 1
+    assert windows_gesture_index(demo, -1) == 9
+    let lone = WindowsState {
+        items: [
+            OpenWindow { wid: 1, frontmost_app: true, on_screen: true },
+            OpenWindow { wid: 2, minimized: true },
+        ],
+        grid: true,
+        cmd_tab_hold: true,
+    }
+    windows_refilter(mut lone, "")
+    assert windows_gesture_index(lone, 1) == 1
+}
+
+test "Up and Down move between grid lines and the minimized row, and stop at the edges" {
+    let g = WindowSwitcherGrid.fit(7, 10, true)
+    assert g.cols == 4
+    assert g.vertical(1, true) == 5 && g.vertical(5, false) == 1
+    assert g.vertical(3, true) == 6
+    assert g.vertical(4, true) == 7 && g.vertical(7, false) == 4
+    assert g.vertical(0, false) == 0 && g.vertical(8, true) == 8
+}
+
+test "a window picture near the tile's shape fills it, and a tall one is shown whole" {
+    let tile = ui.Rect { x: 0.0, y: 0.0, w: 200.0, h: 120.0 }
+    let (wide, u1, v1) = switcher_picture_fit(tile, 400.0, 200.0)
+    assert wide.w == 200.0 && wide.h == 120.0 && u1 < 1.0 && v1 == 1.0
+    let (tall, tu, tv) = switcher_picture_fit(tile, 100.0, 300.0)
+    assert tall.h == 120.0 && tall.w == 40.0 && tall.x == 80.0 && tu == 1.0 && tv == 1.0
 }
 
 test "a quick Cmd+Tab stays hidden for the show delay, and a longer hold shows the grid" {

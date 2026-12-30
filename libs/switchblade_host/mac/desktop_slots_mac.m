@@ -179,3 +179,8 @@ uint64_t switchblade_mac_set_panel_width(uint64_t host, uint64_t w_pt) {
     d->w_pt = (uint32_t)w_pt;
     return 1uLL;
 }
+
+uint64_t switchblade_mac_present_diag(uint64_t host, uint8_t *buf, uint64_t cap) {
+    (void)host; (void)buf; (void)cap;
+    return 0uLL;
+}

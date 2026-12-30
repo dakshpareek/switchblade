@@ -72,9 +72,11 @@ pub layer CaretPanelSpy: Panel needs { CaretPanelControl } {
     fn has_key_focus(host: HostHandle) -> bool { let _ = host; true }
     fn reassert_key(host: HostHandle) -> bool { let _ = host; true }
     fn start_drag(host: HostHandle) -> bool { let _ = host; CaretPanelControl.record_drag(); true }
+    fn reset_position(host: HostHandle) -> bool { let _ = host; false }
     fn present_icons(host: HostHandle, mut fb: ui.FrameBuffers, mut icons: Vec<ui.IconRun>, mut text: std.bytes.Bytes, flags: u64) {
         let _ = host; let _ = fb.quads.len(); let _ = icons.len(); let _ = text.len(); let _ = flags
     }
+    fn present_diag(host: HostHandle) -> str { let _ = host; "" }
     fn render_screenshot(host: HostHandle, mut fb: ui.FrameBuffers, mut icons: Vec<ui.IconRun>, mut text: std.bytes.Bytes, path: str) -> bool {
         let _ = host; let _ = fb.quads.len(); let _ = icons.len(); let _ = text.len(); let _ = path; false
     }
@@ -101,6 +103,8 @@ pub layer CaretPanelSpy: Panel needs { CaretPanelControl } {
     fn confetti_fire(host: HostHandle, particles: [switchblade_host.ConfettiParticle], uniforms: [switchblade_host.ConfettiUniforms]) -> bool {
         let _ = host; let _ = particles.len(); let _ = uniforms.len(); false
     }
+    fn upload_image(host: HostHandle, id: u64, rgba: [u8], w: u64, h: u64) -> u64 { let _ = host; let _ = id; let _ = rgba.len(); let _ = w; let _ = h; 0 }
+    fn release_image(host: HostHandle, id: u64) { let _ = host; let _ = id }
     fn app_icon_path(slug: str) -> str { let _ = slug; "" }
 }
 
@@ -171,13 +175,14 @@ test "search-field click respects UTF-8 boundaries, horizontal scroll, scope pil
                 // "café ☕": c(0..10) a(10..20) f(20..30) é(30..46, bytes 3..5) ' '(46..56, 5..6) ☕(56..72, 6..9).
                 app_set_query_plain(mut st, "café ☕")
                 app_sync_query_metrics(mut st, host)
+                // Space unrelated single clicks past the 500 ms multi-click window.
                 app_handle_mouse_down(mut st, mut vs, host, SPINE_X + 37.0, 28.0, 0, 100)
                 assert st.input.query_cursor == 3
-                app_handle_mouse_down(mut st, mut vs, host, SPINE_X + 39.0, 28.0, 0, 110)
+                app_handle_mouse_down(mut st, mut vs, host, SPINE_X + 39.0, 28.0, 0, 1_000_000_100)
                 assert st.input.query_cursor == 5
-                app_handle_mouse_down(mut st, mut vs, host, SPINE_X + 63.0, 28.0, 0, 120)
+                app_handle_mouse_down(mut st, mut vs, host, SPINE_X + 63.0, 28.0, 0, 2_000_000_100)
                 assert st.input.query_cursor == 6
-                app_handle_mouse_down(mut st, mut vs, host, SPINE_X + 65.0, 28.0, 0, 130)
+                app_handle_mouse_down(mut st, mut vs, host, SPINE_X + 65.0, 28.0, 0, 3_000_000_100)
                 assert st.input.query_cursor == 9
 
                 // Long scrolled query (100 ASCII chars = 1000 pt > input_w).

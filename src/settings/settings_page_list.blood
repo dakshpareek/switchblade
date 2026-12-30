@@ -37,19 +37,19 @@ priv fn view_emit_slot_scrollbar(mut vs: LauncherViewState, lv: ListViewport, sc
 /// The list `page` shows and how far it is scrolled, or None for a page without one.
 priv fn settings_page_list(page: SettingsPage) -> Option<(ListViewport, f32)> {
     match page {
-        SettingsPage.IgnoredApps { items, scroll, .. } | SettingsPage.IgnoredPatterns { items, scroll, .. } => .Some((ignored_list_viewport(items.len()), scroll))
+        SettingsPage.IgnoredApps { items, scroll, .. } | SettingsPage.IgnoredPatterns { items, scroll, .. } | SettingsPage.FileIncludeFolders { items, scroll, .. } | SettingsPage.FileIgnorePatterns { items, scroll, .. } => .Some((ignored_list_viewport(items.len()), scroll))
         SettingsPage.AiModel { editor } => if editor.has_catalog { .Some((settings_model_viewport(editor.items.len()), editor.scroll)) } else { .None }
         SettingsPage.Aliases { items, scroll, .. } => .Some((aliases_page_viewport(items.len()), scroll))
         SettingsPage.Fallbacks { items, scroll, .. } => .Some((fallbacks_page_viewport(items.len()), scroll))
         SettingsPage.Applications { items, scroll, .. } => .Some((apps_page_viewport(items.len()), scroll))
-        SettingsPage.Currency { query, scroll, .. } => .Some((currency_page_viewport(currency_matches(query).len()), scroll))
+        SettingsPage.Currency { query, scroll, extra, .. } => .Some((currency_page_viewport(currency_matches(query, extra).len()), scroll))
         SettingsPage.None | SettingsPage.OpenCodeUrl { .. } | SettingsPage.OpenCodePassword { .. } | SettingsPage.Hyperkey { .. } => .None
     }
 }
 
 /// The row under the pointer in `page`'s list. The ignore lists and the model picker light their own controls.
 priv fn settings_page_hit_row(page: SettingsPage, px: f32, py: f32) -> Option<u64> {
-    if page is SettingsPage.IgnoredApps { .. } || page is SettingsPage.IgnoredPatterns { .. } || page is SettingsPage.AiModel { .. } { return .None }
+    if page is SettingsPage.IgnoredApps { .. } || page is SettingsPage.IgnoredPatterns { .. } || page is SettingsPage.FileIncludeFolders { .. } || page is SettingsPage.FileIgnorePatterns { .. } || page is SettingsPage.AiModel { .. } { return .None }
     let (lv, y) = settings_page_list(page) ?? return .None
     hit_test_list_row(lv, px, py, y)
 }
@@ -59,6 +59,8 @@ priv fn settings_page_scrolled(move page: SettingsPage, y: f32) -> SettingsPage 
     match move page {
         SettingsPage.IgnoredApps { draft, note, items, scroll: _, undo, caret, anchor } => SettingsPage.IgnoredApps { draft, note, items, scroll: y, undo, caret, anchor }
         SettingsPage.IgnoredPatterns { draft, note, items, scroll: _, undo, caret, anchor } => SettingsPage.IgnoredPatterns { draft, note, items, scroll: y, undo, caret, anchor }
+        SettingsPage.FileIncludeFolders { draft, note, items, scroll: _, undo, caret, anchor } => SettingsPage.FileIncludeFolders { draft, note, items, scroll: y, undo, caret, anchor }
+        SettingsPage.FileIgnorePatterns { draft, note, items, scroll: _, undo, caret, anchor } => SettingsPage.FileIgnorePatterns { draft, note, items, scroll: y, undo, caret, anchor }
         SettingsPage.AiModel { editor } => {
             let ed = editor
             ed.scroll = y
@@ -67,7 +69,7 @@ priv fn settings_page_scrolled(move page: SettingsPage, y: f32) -> SettingsPage 
         SettingsPage.Aliases { items, sel, scroll: _ } => SettingsPage.Aliases { items, sel, scroll: y }
         SettingsPage.Fallbacks { items, sel, scroll: _ } => SettingsPage.Fallbacks { items, sel, scroll: y }
         SettingsPage.Applications { query, items, sel, scroll: _, hidden_n, caret, anchor } => SettingsPage.Applications { query, items, sel, scroll: y, hidden_n, caret, anchor }
-        SettingsPage.Currency { query, sel, scroll: _, saved, caret, anchor } => SettingsPage.Currency { query, sel, scroll: y, saved, caret, anchor }
+        SettingsPage.Currency { query, sel, scroll: _, saved, extra, caret, anchor } => SettingsPage.Currency { query, sel, scroll: y, saved, extra, caret, anchor }
         other => other
     }
 }
@@ -124,10 +126,10 @@ priv fn app_settings_page_set_caret(mut st: LauncherState, caret: u64, anchor: u
             let a = ti_clamp(query, anchor)
             SettingsPage.Applications { query, items, sel, scroll, hidden_n, caret: c, anchor: a }
         }
-        SettingsPage.Currency { query, sel, scroll, saved, .. } => {
+        SettingsPage.Currency { query, sel, scroll, saved, extra, .. } => {
             let c = ti_clamp(query, caret)
             let a = ti_clamp(query, anchor)
-            SettingsPage.Currency { query, sel, scroll, saved, caret: c, anchor: a }
+            SettingsPage.Currency { query, sel, scroll, saved, extra, caret: c, anchor: a }
         }
         other => other
     }
@@ -166,15 +168,16 @@ priv fn app_settings_page_search_key(mut st: LauncherState, host: HostHandle, ke
 
 /// Place (or with Shift, extend) the caret in a searchable Settings sub-view's header field.
 /// Empty fields return false so clicking the blank header still drags the panel.
-priv fn app_try_settings_page_search_click(mut st: LauncherState, vs: LauncherViewState, px: f32, py: f32, mods: u32) -> bool needs { TextMeasure } {
+priv fn app_try_settings_page_search_click(mut st: LauncherState, mut vs: LauncherViewState, px: f32, py: f32, mods: u32, now_ns: u64) -> bool needs { TextMeasure } {
     if !settings_has_page(st) { return false }
     let (query, caret, anchor) = settings_page_query_edit(st.panel.settings.page) ?? return false
     if query.len() == 0 { return false }
     let .Some(r) = vs.mode_search else { return false }
     let hit = ui.Rect.new(r.x - 6.0, r.y - 2.0, r.w + 6.0, r.h + 4.0)
     if !hit_test_rect(hit, 0.0, px, py) { return false }
-    let target = ti_field_caret_at(query, caret, r.x, r.w, px, TYPE_SEARCH)
-    let (nc, na) = ti_move(query, caret, anchor, target, (mods & MOD_SHIFT) != 0)
+    let pos = ti_field_caret_at(query, caret, r.x, r.w, px, TYPE_SEARCH)
+    let field = TextDragTarget.SettingsSearch { kind: settings_page_kind(st.panel.settings.page) }
+    let (nc, na) = app_text_click(st, mut vs, field, query, caret, anchor, pos, px, py, mods, now_ns)
     app_settings_page_set_caret(mut st, nc, na)
     true
 }
@@ -195,5 +198,6 @@ priv fn view_emit_settings_search_header(mut vs: LauncherViewState, query: str, 
         vs.query_sel_x0 = 0.0
         vs.query_sel_x1 = 0.0
     }
+    vs.query_preedit = QueryPreedit {}
     view_emit_mode_header(mut vs, query, w, placeholder, reserved, SearchInputOptions {}, clip)
 }

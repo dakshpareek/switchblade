@@ -1,8 +1,9 @@
 namespace switchblade
 
-priv const SWITCHER_GRID_Y: f32 = 22.0
+priv const SWITCHER_GRID_Y: f32 = 18.0
 priv const SWITCHER_GRID_GAP: f32 = 8.0
-priv const SWITCHER_DETAIL_H: f32 = 100.0
+priv const SWITCHER_DETAIL_H: f32 = 40.0
+priv const SWITCHER_ICON: f32 = 64.0
 
 @derive(Copy)
 pub struct WindowSwitcherGrid {
@@ -24,8 +25,8 @@ priv fn windows_switcher_grid(st: LauncherState) -> Option<WindowSwitcherGrid> {
     }
     let (cols, capacity, tile_h): (u64, u64, f32) = match st.overrides.window_switcher_appearance {
         .List => return .None
-        .Icons => (6, 18, 100.0)
-        .Previews => (3, 6, 145.0)
+        .Icons => (6, 18, 102.0)
+        .Previews => (3, 6, 180.0)
     }
     let selected = std.num.min(w.selected, w.filtered.len() - 1)
     let first = selected / capacity * capacity
@@ -34,7 +35,7 @@ priv fn windows_switcher_grid(st: LauncherState) -> Option<WindowSwitcherGrid> {
     let rows = (visible + cols - 1) / cols
     let page_rows = (end - first + cols - 1) / cols
     let stride = tile_h + SWITCHER_GRID_GAP
-    let detail_y = SWITCHER_GRID_Y + rows.to_f32() * stride + 3.0
+    let detail_y = SWITCHER_GRID_Y + rows.to_f32() * stride
     let top = SWITCHER_GRID_Y + (rows - page_rows).to_f32() * stride * 0.5
     .Some(WindowSwitcherGrid { cols, capacity, first, end, tile_h, top, detail_y })
 }
@@ -124,63 +125,52 @@ priv fn switcher_window_title(w: OpenWindow) -> str {
 }
 
 priv fn switcher_emit_tile(mut vs: LauncherViewState, w: OpenWindow, tile: ui.Rect, selected: bool, previews: bool, demo: bool, clip: ui.Rect) needs { TextMeasure } {
-    let fill = view_glass_themed(vs.th, if selected { GlassTone.ChipActive } else { GlassTone.Card })
-    let border = if selected { vs.th.ink_color(Ink.Accent, State.Rest, 1.0) } else { view_glass_themed(vs.th, GlassTone.Hairline) }
-    view_box(mut vs, tile, clip, RADIUS_INNER, if selected { 1.5 } else { RULE_W }, fill, border)
+    if selected { view_fill(mut vs, tile, clip, RADIUS_PILL, view_glass_themed(vs.th, GlassTone.ChipActive)) }
     let body = tile.inset(8.0)
     let title = switcher_window_title(w)
-    let info = if w.minimized { "${w.app} · Minimized" } else if w.hidden_app { "${w.app} · Hidden" } else { w.app.clone() }
-    let (label_rect, align): (ui.Rect, u8) = if previews {
-        let shot = body.with_h(body.h - 33.0)
+    let ink = if selected { Ink.Text } else { Ink.Quiet }
+    let weight: u8 = if selected { 2 } else { 0 }
+    let caption = ui.Rect { x: body.x, y: body.bottom() - 17.0, w: body.w, h: 16.0 }
+    if !previews {
+        let icon = ui.Rect { x: body.x + (body.w - SWITCHER_ICON) * 0.5, y: body.y + 1.0, w: SWITCHER_ICON, h: SWITCHER_ICON }
+        switcher_emit_icon(mut vs, w, icon, selected, clip)
+        view_text(mut vs, caption, clip, view_fit_text(title, caption.w, TYPE_MICRO, weight.to_u64()), size: TYPE_MICRO, weight: weight, align: 1, ink: ink)
+        return ()
+    }
+    let shot = body.with_h(body.h - 26.0)
+    if demo && !w.minimized && !w.hidden_app {
+        switcher_emit_demo_preview(mut vs, w, shot, clip)
+    } else {
         view_fill(mut vs, shot, clip, 6.0, view_glass_themed(vs.th, GlassTone.Card))
-        if demo && !w.minimized && !w.hidden_app {
-            switcher_emit_demo_preview(mut vs, w, shot, clip)
-        } else if !demo && !w.minimized && !w.hidden_app && w.wid > 0 && w.wid < WIN_SYNTHETIC_WID {
-            let key = "${w.wid} ${w.pid} ${w.app_path}"
-            view_emit_icon(mut vs, shot, clip, key, ICON_WINDOW_PREVIEW, 0, 0.0, IconTint.Native)
+        if !demo && !w.minimized && !w.hidden_app && w.wid > 0 && w.wid < WIN_SYNTHETIC_WID {
+            view_emit_icon(mut vs, shot, clip, "${w.wid} ${w.pid} ${w.app_path}", ICON_WINDOW_PREVIEW, 0, 0.0, IconTint.Native)
         } else {
-            let icon = ui.Rect { x: shot.x + (shot.w - 40.0) * 0.5, y: shot.y + (shot.h - 40.0) * 0.5, w: 40.0, h: 40.0 }
+            let icon = ui.Rect { x: shot.x + (shot.w - SWITCHER_ICON) * 0.5, y: shot.y + (shot.h - SWITCHER_ICON) * 0.5, w: SWITCHER_ICON, h: SWITCHER_ICON }
             switcher_emit_icon(mut vs, w, icon, selected, clip)
         }
-        switcher_emit_icon(mut vs, w, body.offset(0.0, body.h - 27.0).with_w(26.0).with_h(26.0), selected, clip)
-        (ui.Rect { x: body.x + 33.0, y: body.y + body.h - 30.0, w: body.w - 33.0, h: 17.0 }, 0)
-    } else {
-        let icon = ui.Rect { x: body.x + (body.w - 36.0) * 0.5, y: body.y + 2.0, w: 36.0, h: 36.0 }
-        switcher_emit_icon(mut vs, w, icon, selected, clip)
-        (body.offset(0.0, 41.0).with_h(17.0), 1)
     }
-    view_text(mut vs, label_rect, clip, lc_truncate_fit(title, label_rect.w, TYPE_LABEL, 2), size: TYPE_LABEL, weight: 2, align: align)
-    view_text(mut vs, label_rect.offset(0.0, 16.0).with_h(13.0), clip, lc_truncate_fit(info, label_rect.w, TYPE_MICRO, 0), size: TYPE_MICRO, align: align, ink: Ink.Quiet)
+    switcher_emit_icon(mut vs, w, caption.offset(0.0, -1.0).with_w(18.0).with_h(18.0), selected, clip)
+    let label = ui.Rect { x: caption.x + 25.0, y: caption.y, w: caption.w - 25.0, h: caption.h }
+    view_text(mut vs, label, clip, view_fit_text(title, label.w, TYPE_UI, weight.to_u64()), size: TYPE_UI, weight: weight, ink: ink)
 }
 
 priv fn render_window_switcher(mut vs: LauncherViewState, st: LauncherState, g: WindowSwitcherGrid, clip: ui.Rect) needs { TextMeasure } {
     let w = st.live.windows
     let previews = st.overrides.window_switcher_appearance is WindowSwitcherAppearance.Previews
-    let content = ui.Rect { x: SPINE_X, y: 0.0, w: PANEL_W - 2.0 * SPINE_X, h: PANEL_H }
     for i in g.first..g.end {
         switcher_emit_tile(mut vs, w.items[w.filtered[i]], g.tile(i), i == w.selected, previews, !st.is_live(), clip)
     }
-    if windows_selected_win(w) is .Some(win) {
-        let detail = content.offset(0.0, g.detail_y)
-        let title = switcher_window_title(win)
-        view_text(mut vs, detail.with_h(15.0), clip, "${win.app} · ${w.selected + 1} / ${w.filtered.len()}", size: TYPE_MICRO, align: 1, ink: Ink.Quiet)
-        let start: u64 = 0
-        for line: u64 in 0..5 {
-            let rest = title[start..title.len()].clone()
-            let fit = lc_fit_cut(rest, detail.w, TYPE_LABEL, 2)
-            if fit == 0 { break () }
-            let end = fit
-            if fit < rest.len() && line < 4 {
-                while end > 0 && rest.byte(end - 1) != ' ' { end = end - 1 }
-                if end == 0 { end = fit }
-            }
-            let text = if line == 4 { view_fit_text(rest, detail.w, TYPE_LABEL, 2) } else { std.text.trim_end(rest[0..end]).clone() }
-            view_text(mut vs, detail.offset(0.0, 16.0 + 14.0 * line.to_f32()).with_h(15.0), clip, text, size: TYPE_LABEL, weight: 2, align: 1)
-            start = start + end
-            if start >= title.len() { break () }
-        }
-    }
+    let detail = ui.Rect { x: SPINE_X + 40.0, y: g.detail_y + 5.0, w: PANEL_W - 2.0 * SPINE_X - 80.0, h: 18.0 }
     if st.overlay.toast.len() > 0 {
-        view_text(mut vs, content.offset(0.0, g.panel_height() - 20.0).with_h(18.0), clip, st.overlay.toast, size: TYPE_CHIP, ink: Ink.Quiet)
+        view_text(mut vs, detail, clip, st.overlay.toast, size: TYPE_LABEL, align: 1, ink: Ink.Quiet)
+    } else if windows_selected_win(w) is .Some(win) {
+        let title = switcher_window_title(win)
+        let state = if win.minimized { " · Minimized" } else if win.hidden_app { " · Hidden" } else { "" }
+        let line = if title == win.app { "${win.app}${state}" } else { "${win.app}${state} · ${title}" }
+        view_text(mut vs, detail, clip, view_fit_text(line, detail.w, TYPE_LABEL, 0), size: TYPE_LABEL, align: 1)
+    }
+    if w.filtered.len() > g.capacity {
+        let count = detail.offset(detail.w, 0.0).with_w(40.0)
+        view_text(mut vs, count, clip, "${w.selected + 1}/${w.filtered.len()}", size: TYPE_MICRO, align: 2, ink: Ink.Quiet)
     }
 }

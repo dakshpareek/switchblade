@@ -186,6 +186,17 @@ static NSEvent *sk_nsevent_for_window(CGEventRef ev, NSWindow *win) {
 static void sk_request_pump(void);
 static void sk_drop_capture(void);
 
+// Takes ownership of `ev`. Main thread.
+static void sk_deliver_to_panel(CGEventRef ev) {
+    @autoreleasepool {
+        SwitchbladeDesktop *d = desktop_current();
+        NSWindow *win = d && atomic_load(&d->visible) ? desktop_window(d) : nil;
+        NSEvent *ne = win ? sk_nsevent_for_window(ev, win) : nil;
+        if (ne) [NSApp postEvent:ne atStart:NO];
+        CFRelease(ev);
+    }
+}
+
 // Main thread: decide what happens to the held keys now.
 static void sk_pump_main(void) {
     if (![NSThread isMainThread]) {
@@ -315,13 +326,18 @@ static CGEventRef sk_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef 
         if (atomic_load(&g_sk_recorder) == recorder && !atomic_load(&g_sk_shutdown))
             (void)blood_ui_post_event(recorder, SWITCHBLADE_EV_MODS, held_mods, 0, 0);
     });
+    if (fx & SK_FX_CMD_TAB_KEY) {
+        CGEventRef copy = CGEventCreateCopy(event);
+        if (copy) dispatch_async(dispatch_get_main_queue(), ^{ sk_deliver_to_panel(copy); });
+    }
     uint64_t target_host = atomic_load(&g_sk_host);
     // No desktop pointer crosses shutdown; the main queue resolves the host.
     if (target_host && (fx & (SK_FX_CMD_TAB_SWALLOW | SK_FX_CMD_TAB_COMMIT))) dispatch_async(dispatch_get_main_queue(), ^{
-        if (fx & SK_FX_CMD_TAB_NEXT)     switchblade_desktop_notify_host(target_host, SWITCHBLADE_MENU_CMD_TAB_NEXT);
-        if (fx & SK_FX_CMD_TAB_PREV)     switchblade_desktop_notify_host(target_host, SWITCHBLADE_MENU_CMD_TAB_PREV);
-        if (fx & SK_FX_CMD_TAB_APP)      switchblade_desktop_notify_host(target_host, SWITCHBLADE_MENU_CMD_TAB_APP);
-        if (fx & SK_FX_CMD_TAB_APP_PREV) switchblade_desktop_notify_host(target_host, SWITCHBLADE_MENU_CMD_TAB_APP_PREV);
+        int32_t repeat = (fx & SK_FX_CMD_TAB_REPEAT) ? 1 : 0;
+        if (fx & SK_FX_CMD_TAB_NEXT)     switchblade_desktop_notify_b(target_host, SWITCHBLADE_MENU_CMD_TAB_NEXT, repeat);
+        if (fx & SK_FX_CMD_TAB_PREV)     switchblade_desktop_notify_b(target_host, SWITCHBLADE_MENU_CMD_TAB_PREV, repeat);
+        if (fx & SK_FX_CMD_TAB_APP)      switchblade_desktop_notify_b(target_host, SWITCHBLADE_MENU_CMD_TAB_APP, repeat);
+        if (fx & SK_FX_CMD_TAB_APP_PREV) switchblade_desktop_notify_b(target_host, SWITCHBLADE_MENU_CMD_TAB_APP_PREV, repeat);
         if (fx & SK_FX_CMD_TAB_COMMIT)   switchblade_desktop_notify_host(target_host, SWITCHBLADE_MENU_CMD_TAB_COMMIT);
         if (fx & SK_FX_CMD_TAB_CANCEL)   switchblade_desktop_notify_host(target_host, SWITCHBLADE_MENU_CMD_TAB_CANCEL);
     });
@@ -426,7 +442,8 @@ static void sk_start(void) {
 static void sk_drop_capture(void) {
     uintptr_t events[SK_CAP];
     pthread_mutex_lock(&g_sk_mu);
-    sk_cmd_tab_reset(&g_sk);
+    if (switchblade_session_on_console()) sk_cmd_tab_hidden(&g_sk, sk_now_ns());
+    else sk_cmd_tab_reset(&g_sk);
     sk_cancel(&g_sk);
     size_t n = sk_drain_locked(events);
     pthread_mutex_unlock(&g_sk_mu);

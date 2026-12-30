@@ -518,7 +518,7 @@ pub fn app_boot(host: HostHandle, args: Vec<str>, options: CliOptions, reuse_hos
             st.overrides.window_switcher_appearance = appearance
             if st.mode is ViewMode.Windows {
                 st.overrides.cmd_tab_switcher = true
-                app_cmd_tab_step(mut st, mut vs, host, 1, false, std.sys.Clock.now())
+                app_cmd_tab_step(mut st, mut vs, host, 1, false, false, std.sys.Clock.now())
                 st.live.windows = windows_switcher_demo()
                 st.selected = st.live.windows.selected
             }

@@ -59,5 +59,23 @@ int main(void) {
         rows = [@[b, mid, a] mutableCopy];
         wins_sort_recent(rows);
         assert(([rows isEqual:@[a, mid, b]]));
+
+        // A switch to VLC was just asked for: it leads even while macOS still reports T3 in front.
+        SwitchbladeWinRec *left = surface(40, 40, @"T3"), *going = surface(41, 41, @"Movie");
+        left.zRank = 1; left.appMru = left.winMru = 9;
+        going.flags = 0u; going.zRank = 200000; going.appMru = going.winMru = 5;
+        wins_target_set(41, 41);
+        WinMruEntry target = wins_target_get(clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+        assert(target.wid == 41 && target.pid == 41);
+        wins_target_to_front(target, going);
+        rows = [@[left, going] mutableCopy];
+        wins_sort_recent(rows);
+        assert(([rows isEqual:@[going, left]]));
+        // It lasts until macOS settles or another app comes forward.
+        assert(wins_target_get(target.stamp + WINS_FOCUS_SETTLE_NS).pid == 0);
+        wins_target_settle(41);
+        assert(wins_target_get(target.stamp).pid == 41);
+        wins_target_settle(40);
+        assert(wins_target_get(target.stamp).pid == 0);
     }
 }

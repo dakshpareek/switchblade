@@ -53,6 +53,12 @@
 #define SK_KEY_TAB    48u
 #define SK_KEY_GRAVE  50u
 #define SK_KEY_ESCAPE 53u
+#define SK_KEY_SPACE  49u
+#define SK_KEY_LEFT   123u
+#define SK_KEY_RIGHT  124u
+// Hiding the panel ends a Cmd+Tab gesture, unless Tab was pressed this recently: that is the next
+// quick tap, seen here before the main thread hid the panel for the last one.
+#define SK_CMD_TAB_FRESH_NS 300000000uLL
 // kVK_F18: what Hyperkey's `hidutil` remap turns its key into.
 #define SK_KEY_F18    79u
 
@@ -106,6 +112,8 @@ enum {
     SK_FX_CMD_TAB_CANCEL = 1u << 9,   // Esc pressed while Cmd+Tab switcher gesture is active
     SK_FX_CMD_TAB_SWALLOW = 1u << 10, // event was swallowed by Cmd+Tab (not pushed into `payload[]`)
     SK_FX_HYPER_MODS = 1u << 11,      // Hyperkey held: add `sk_hyper_mods` to this event's flags first
+    SK_FX_CMD_TAB_REPEAT = 1u << 13,  // the Cmd+Tab step comes from a key held down
+    SK_FX_CMD_TAB_KEY = 1u << 14,     // another Cmd key during the gesture: hand it to the panel
     SK_FX_HYPER_QUICK = 1u << 12,     // Hyperkey pressed alone: run `c->hyper_quick` (Escape, Caps Lock, or summon)
 };
 
@@ -127,6 +135,7 @@ typedef struct {
     uint64_t  down[2];          // keycodes (< 128) physically down, as the tap has seen them
     uint64_t  owned[2];         // keycodes whose key-down this capture holds or delivered
     uint64_t  cmd_tab_owned[2]; // keycodes swallowed by the opt-in Cmd+Tab switcher
+    uint64_t  cmd_tab_ns;       // the last Cmd+Tab step
     uint64_t  start_ns;
     bool      click;
     bool      tap_lost;
@@ -276,6 +285,10 @@ static inline void sk_cmd_tab_reset(SkCore *c) {
     c->cmd_tab_active = false;
 }
 
+static inline void sk_cmd_tab_hidden(SkCore *c, uint64_t now_ns) {
+    if (now_ns - c->cmd_tab_ns >= SK_CMD_TAB_FRESH_NS) sk_cmd_tab_reset(c);
+}
+
 static inline bool sk_is_hotkey(const SkCore *c, const SkInput *in) {
     return c->armed && in->kind == SK_IN_KEY_DOWN && in->keycode == c->hot_key
         && (in->mods & SK_MOD_MASK) == c->hot_mods && !in->autorepeat;
@@ -351,7 +364,7 @@ static inline SkVerdict sk_on_input(SkCore *c, const SkInput *raw, bool panel_vi
         }
         return SK_PASS;
     case SK_IN_MOUSE_DOWN:
-        if (c->cmd_tab_active) c->cmd_tab_active = false;
+        // The panel decides what a click means; releasing Cmd still ends the gesture.
         if (c->capturing) { c->click = true; *fx |= SK_FX_PUMP; }
         return SK_PASS;
     case SK_IN_TAP_DISABLED:
@@ -386,6 +399,8 @@ static inline SkVerdict sk_on_input(SkCore *c, const SkInput *raw, bool panel_vi
                     *fx |= SK_FX_CANCELED;
                 }
                 c->cmd_tab_active = true;
+                c->cmd_tab_ns = in->t_ns;
+                if (in->autorepeat) *fx |= SK_FX_CMD_TAB_REPEAT;
                 if (k == SK_KEY_TAB) {
                     *fx |= cmd_shift ? SK_FX_CMD_TAB_PREV : SK_FX_CMD_TAB_NEXT;
                 } else {
@@ -399,6 +414,18 @@ static inline SkVerdict sk_on_input(SkCore *c, const SkInput *raw, bool panel_vi
                 sk_set(c->cmd_tab_owned, k, true);
                 c->cmd_tab_active = false;
                 *fx |= SK_FX_CMD_TAB_CANCEL | SK_FX_CMD_TAB_SWALLOW;
+                return SK_SWALLOW;
+            }
+            // Cmd+Q and the like are for the switcher, never for the app being left. Before the panel
+            // shows there is nothing to act on, so only the arrows count.
+            bool held_before = in->autorepeat && sk_bit(c->down, k) && !sk_bit(c->cmd_tab_owned, k);
+            if (c->cmd_tab_active && cmd_only && k != SK_KEY_SPACE && !held_before && !sk_is_hotkey(c, in)) {
+                sk_set(c->down, k, true);
+                sk_set(c->cmd_tab_owned, k, true);
+                if (panel_visible) *fx |= SK_FX_CMD_TAB_KEY;
+                else if (k == SK_KEY_RIGHT) *fx |= SK_FX_CMD_TAB_NEXT;
+                else if (k == SK_KEY_LEFT) *fx |= SK_FX_CMD_TAB_PREV;
+                *fx |= SK_FX_CMD_TAB_SWALLOW;
                 return SK_SWALLOW;
             }
         }

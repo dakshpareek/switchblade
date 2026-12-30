@@ -315,6 +315,13 @@ static bool wins_front_window(pid_t pid, uint32_t wid) {
     return ok;
 }
 
+// Marks the window a switch just asked for as the one in front, ahead of every reported window.
+static void wins_target_to_front(WinMruEntry target, SwitchbladeWinRec *r) {
+    if (target.pid <= 0 || !r || r.pid != target.pid) return;
+    r.flags = (r.flags | WINS_FLAG_ON_SCREEN | WINS_FLAG_FRONTMOST) & ~(WINS_FLAG_MINIMIZED | WINS_FLAG_HIDDEN_APP);
+    r.zRank = 0u;
+}
+
 // The window in front comes first, then the most recently used. Visible windows keep the
 // front-to-back order WindowServer reports, and windows on other Spaces are merged in by last use.
 // Activation is tracked per app, so only the app's latest window takes the app's stamp.

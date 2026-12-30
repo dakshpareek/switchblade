@@ -60,6 +60,10 @@ static uint32_t        g_mru_app_len = 0u;
 static WinMruEntry     g_mru_wins[WINS_MRU_CAP];
 static uint32_t        g_mru_win_len = 0u;
 static uint64_t        g_mru_clock = 0u;
+// The window a switch just asked for. macOS can take a Space animation to report it as frontmost, and
+// a quick second Cmd+Tab must already start from it. Guarded by g_mru_mu.
+#define WINS_FOCUS_SETTLE_NS 1000000000uLL
+static WinMruEntry     g_wins_target;
 static id              g_mru_obs = nil;
 static id              g_mru_left_obs = nil;
 
@@ -143,6 +147,7 @@ static uint64_t wins_mru_stamp_for_win(uint32_t wid) {
 }
 
 static void wins_spaces_init(void);
+static void wins_target_settle(pid_t activated);
 static void wins_mru_note_left(pid_t pid);
 
 static void wins_init_once(void) {
@@ -164,6 +169,7 @@ static void wins_init_once(void) {
             if (app && app.activationPolicy == NSApplicationActivationPolicyRegular
                 && app.processIdentifier != getpid()) {
                 wins_mru_bump_pid(app.processIdentifier);
+                wins_target_settle(app.processIdentifier);
             }
         }];
         g_mru_left_obs = [NSWorkspace.sharedWorkspace.notificationCenter
@@ -178,6 +184,26 @@ static void wins_init_once(void) {
             }
         }];
     });
+}
+
+static void wins_target_set(uint32_t wid, pid_t pid) {
+    pthread_mutex_lock(&g_mru_mu);
+    g_wins_target = (WinMruEntry){ .pid = pid, .wid = wid, .stamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) };
+    pthread_mutex_unlock(&g_mru_mu);
+}
+
+// Another app coming forward means the user moved on from the target.
+static void wins_target_settle(pid_t activated) {
+    pthread_mutex_lock(&g_mru_mu);
+    if (g_wins_target.pid != activated) g_wins_target = (WinMruEntry){0};
+    pthread_mutex_unlock(&g_mru_mu);
+}
+
+static WinMruEntry wins_target_get(uint64_t now) {
+    pthread_mutex_lock(&g_mru_mu);
+    WinMruEntry t = g_wins_target;
+    pthread_mutex_unlock(&g_mru_mu);
+    return t.pid > 0 && now - t.stamp < WINS_FOCUS_SETTLE_NS ? t : (WinMruEntry){0};
 }
 
 static void wins_ensure_init(void) {
@@ -221,6 +247,8 @@ static void wins_enumerate_into_slot(void) {
         pid_t self_pid = getpid();
         NSRunningApplication *front_app = NSWorkspace.sharedWorkspace.frontmostApplication;
         pid_t front_pid = (front_app && front_app.processIdentifier != self_pid) ? front_app.processIdentifier : 0;
+        WinMruEntry target = wins_target_get(clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+        if (target.pid > 0) front_pid = target.pid;
         if (front_pid > 0) wins_mru_bump_pid(front_pid);
 
         // Map regular running applications by PID for O(1) lookup.
@@ -236,7 +264,7 @@ static void wins_enumerate_into_slot(void) {
         NSMutableDictionary<NSNumber *, SwitchbladeWinRec *> *byWid = [NSMutableDictionary dictionary];
         NSMutableArray<SwitchbladeWinRec *> *recs = [NSMutableArray array];
         NSMutableSet<NSNumber *> *overlays = [NSMutableSet set], *covering = [NSMutableSet set];
-        uint32_t z_counter = 0u;
+        uint32_t z_counter = 1u;
 
         CFArrayRef cgWins = CGWindowListCopyWindowInfo(
             kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
@@ -352,8 +380,10 @@ static void wins_enumerate_into_slot(void) {
         }
 
         // 3. Stamp the window in front, so it is the first one offered from the next window.
+        wins_target_to_front(target, byWid[@(target.wid)]);
         for (SwitchbladeWinRec *r in recs) {
             if ((r.flags & (WINS_FLAG_ON_SCREEN | WINS_FLAG_FRONTMOST)) != (WINS_FLAG_ON_SCREEN | WINS_FLAG_FRONTMOST)) continue;
+            if (r.zRank != 0u && target.wid != 0u && byWid[@(target.wid)]) continue;
             wins_mru_bump_win(r.wid, r.pid);
             r.winMru = wins_mru_stamp_for_win(r.wid);
             break;
@@ -412,6 +442,7 @@ uint64_t switchblade_mac_windows_action(uint64_t host, uint64_t wid, uint64_t pi
     pid_t pid = (pid_t)pid_u;
     if (pid == getpid()) return 0uLL;
     uint32_t wid32 = (uint32_t)wid;
+    if (op == SWITCHBLADE_WIN_OP_FOCUS) wins_target_set(wid32, pid);
 
     dispatch_async(g_wins_action_q, ^{
         @autoreleasepool {

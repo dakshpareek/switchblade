@@ -3,6 +3,8 @@
 namespace switchblade
 
 priv const CMD_TAB_SHOW_DELAY_NS: u64 = 120_000_000
+/// Pointer travel, in points, that counts as pointing at a tile.
+priv const SWITCHER_POINTER_SLOP: f32 = 8.0
 
 @budget(max_heap_allocs: 0)
 priv fn windows_waiting_to_show(st: LauncherState, now_ns: u64) -> bool {
@@ -63,6 +65,7 @@ priv fn app_windows_on_ready(mut st: LauncherState, host: HostHandle, now_s: i64
         if st.live.windows.status is WindowsStatus.Loading { st.live.windows.status = WindowsStatus.Ready }
         st.live.windows.pending_step = 0
         st.live.windows.commit_on_ready = false
+        st.live.windows.released_steps.clear()
         return ()
     }
     let prev_sel_wid: u64 = match windows_selected_win(st.live.windows) {
@@ -73,10 +76,12 @@ priv fn app_windows_on_ready(mut st: LauncherState, host: HostHandle, now_s: i64
     st.live.windows.items = parsed
     st.live.windows.status = WindowsStatus.Ready
     st.live.windows.last_fetched_s = now_s
-    if st.live.windows.same_app_pid == 1 {
-        // Sentinel `1` means "filter to the frontmost app once enumerated".
+    if st.live.windows.same_app_pid == 1 || (st.live.windows.same_app_pid != 0 && st.live.windows.grid && st.live.windows.pending_step != 0) {
+        // Sentinel `1` means "filter to the frontmost app once enumerated". The grid's first guess came
+        // from the previous list, whose app may no longer be in front.
         st.live.windows.same_app_pid = windows_frontmost_pid(st.live.windows.items)
     }
+    windows_replay_released(mut st.live.windows, st.query)
     windows_refilter(mut st.live.windows, st.query)
     let cnt = st.live.windows.filtered.len()
     if st.live.windows.pending_step != 0 && cnt > 0 {
@@ -114,18 +119,19 @@ priv fn app_windows_on_ready(mut st: LauncherState, host: HostHandle, now_s: i64
 }
 
 /// Handle opt-in `⌘Tab` (`delta = 1`), `⌘⇧Tab` (`delta = -1`), or `⌘\`` (`same_app = true`).
-priv fn app_cmd_tab_step(mut st: LauncherState, mut vs: LauncherViewState, host: HostHandle, delta: i64, same_app: bool, now_ns: u64) needs { AppServices, std.sys.Clock } {
+/// `repeat` is a key held down, which stops at the grid's last tile instead of going round.
+priv fn app_cmd_tab_step(mut st: LauncherState, mut vs: LauncherViewState, host: HostHandle, delta: i64, same_app: bool, repeat: bool, now_ns: u64) needs { AppServices, std.sys.Clock } {
     if !st.overrides.cmd_tab_switcher { return () }
     let already_holding = st.visible && (st.mode is ViewMode.Windows) && st.live.windows.cmd_tab_hold
     if !already_holding {
-        let delay = !st.visible && st.is_live() && st.platform.is_macos() && !same_app
+        let delay = !st.visible && st.is_live() && st.platform.is_macos()
             && st.overrides.window_switcher_appearance != WindowSwitcherAppearance.List
         if !st.visible { app_summon(mut st, mut vs, host, now_ns) }
+        WindowsState.end_gesture(mut st.live.windows)
         if delay { st.panel.pending_summon_refresh = false }
         st.live.windows.cmd_tab_hold = true
         st.live.windows.grid = st.platform.is_macos() && st.overrides.window_switcher_appearance != WindowSwitcherAppearance.List
         st.live.windows.show_after_ns = if delay { now_ns + CMD_TAB_SHOW_DELAY_NS } else { 0 }
-        st.live.windows.commit_on_ready = false
         st.live.windows.same_app_pid = if same_app { 1 } else { 0 }
         st.live.windows.pending_step = delta
         app_set_query_plain(mut st, "")
@@ -156,15 +162,27 @@ priv fn app_cmd_tab_step(mut st: LauncherState, mut vs: LauncherViewState, host:
         st.dirty = true
         return ()
     }
+    st.live.windows.rest = .None
+    if st.live.windows.commit_on_ready && st.live.windows.grid {
+        // The last tap was released but still waits for the list: this press is a tap of its own.
+        st.live.windows.released_steps.push(st.live.windows.pending_step)
+        st.live.windows.pending_step = delta
+        st.live.windows.commit_on_ready = false
+        st.live.windows.show_after_ns = now_ns + CMD_TAB_SHOW_DELAY_NS
+        return ()
+    }
+    if repeat && st.live.windows.grid && st.live.windows.pending_step != 0 { return () }
+    let held_wid = if st.live.windows.grid && windows_selected_win(st.live.windows) is .Some(win) { win.wid } else { 0 }
     // Already open in a Cmd+Tab gesture: toggle same-app filter if switching between Tab and `.
     if same_app && st.live.windows.same_app_pid == 0 && st.live.windows.items.len() > 0 {
-        st.live.windows.same_app_pid = windows_frontmost_pid(st.live.windows.items)
+        // The grid keeps the app of the highlighted window, the list the app in front.
+        st.live.windows.same_app_pid = if st.live.windows.grid && windows_selected_win(st.live.windows) is .Some(win) { win.pid } else { windows_frontmost_pid(st.live.windows.items) }
         windows_refilter(mut st.live.windows, st.query)
-        st.live.windows.selected = 0
+        windows_reselect(mut st.live.windows, held_wid)
     } else if !same_app && st.live.windows.same_app_pid != 0 {
         st.live.windows.same_app_pid = 0
         windows_refilter(mut st.live.windows, st.query)
-        st.live.windows.selected = 0
+        windows_reselect(mut st.live.windows, held_wid)
     }
     let cnt = st.live.windows.filtered.len()
     if cnt > 0 {
@@ -173,7 +191,9 @@ priv fn app_cmd_tab_step(mut st: LauncherState, mut vs: LauncherViewState, host:
             st.live.windows.pending_step = st.live.windows.pending_step + delta
             st.live.windows.selected = windows_gesture_index(st.live.windows, st.live.windows.pending_step)
         } else {
-            st.live.windows.selected = windows_step_index(st.live.windows.selected, cnt, delta)
+            let next = windows_step_index(st.live.windows.selected, cnt, delta)
+            let wrapped = (next > st.live.windows.selected) != (delta > 0)
+            if !(repeat && wrapped && st.live.windows.grid) { st.live.windows.selected = next }
         }
         st.selected = st.live.windows.selected
         st.scroll_y = windows_list_viewport(cnt).reveal(st.scroll_y, st.selected)
@@ -210,10 +230,14 @@ priv fn app_cmd_tab_commit(mut st: LauncherState, host: HostHandle) needs { AppS
 /// opens on root.
 priv fn app_cmd_tab_cancel(mut st: LauncherState, host: HostHandle) needs { AppServices, std.sys.Clock } {
     if !(st.mode is ViewMode.Windows) { return () }
-    st.live.windows.cmd_tab_hold = false
-    st.live.windows.pending_step = 0
-    st.live.windows.commit_on_ready = false
-    st.live.windows.same_app_pid = 0
+    // Cancelling a tap does not cancel the one released before it.
+    if st.live.windows.released_steps.len() > 0 {
+        st.live.windows.pending_step = st.live.windows.released_steps.pop() ?? 0
+        st.live.windows.commit_on_ready = true
+        return ()
+    }
+    if st.live.windows.base_pid != 0 { let _ = host_window_focus(host, st.live.windows.base_wid, st.live.windows.base_pid) }
+    WindowsState.end_gesture(mut st.live.windows)
     st.panel.reset_to_root_on_show = true
     app_hide(mut st, host)
 }
@@ -266,13 +290,7 @@ priv fn app_exec_window_action(mut st: LauncherState, host: HostHandle, act: Row
                     app_set_toast(mut st, "Couldn't update window", now_ns)
                 } else {
                     WindowsState.toggle_minimized(mut st.live.windows, win.wid, win.pid)
-                    if windows_grid_held(st.live.windows) {
-                        windows_refilter(mut st.live.windows, st.query)
-                        for i: u64 in 0..st.live.windows.filtered.len() {
-                            if st.live.windows.items[st.live.windows.filtered[i]].wid == win.wid { st.live.windows.selected = i }
-                        }
-                        st.selected = st.live.windows.selected
-                    }
+                    windows_after_tuck(mut st, win.wid, win.minimized)
                     app_set_toast(mut st, if win.minimized { "Restored window" } else { "Minimized window" }, now_ns)
                 }
             }
@@ -294,6 +312,50 @@ priv fn app_exec_window_action(mut st: LauncherState, host: HostHandle, act: Row
     }
 }
 
+/// Follow a window that came back, or stay among the open ones when it went away: releasing Cmd must
+/// not bring it straight back.
+priv fn windows_after_tuck(mut st: LauncherState, wid: u64, restored: bool) {
+    if !windows_grid_held(st.live.windows) { return () }
+    windows_refilter(mut st.live.windows, st.query)
+    if restored { windows_reselect(mut st.live.windows, wid) } else { windows_select_open(mut st.live.windows) }
+    st.selected = st.live.windows.selected
+}
+
+/// ⌘H in the held grid: hide the selected window's app, or show it again.
+priv fn app_windows_toggle_hidden(mut st: LauncherState, host: HostHandle, now_ns: u64) needs { AppServices } {
+    if windows_selected_win(st.live.windows) is .Some(win) {
+        let target = if win.app_path.len() > 0 { win.app_path } else { win.bundle }
+        if !(if win.hidden_app { host_app_unhide(target) } else { host_app_lifecycle(target, AppLifecycleVerb.Hide) }) {
+            app_set_toast(mut st, "Couldn't hide ${win.app}", now_ns)
+            return ()
+        }
+        for i: u64 in 0..st.live.windows.items.len() {
+            if st.live.windows.items[i].pid == win.pid { st.live.windows.items[i].hidden_app = !win.hidden_app }
+        }
+        windows_after_tuck(mut st, win.wid, win.hidden_app)
+        app_set_toast(mut st, if win.hidden_app { "Showed ${win.app}" } else { "Hid ${win.app}" }, now_ns)
+        st.dirty = true
+    }
+}
+
+/// Select the tile under a pointer that moved on purpose. One that only rests where the grid appeared,
+/// or shakes a little while the keys are used, selects nothing.
+priv fn app_windows_hover(mut st: LauncherState, px: f32, py: f32) {
+    if st.panel.pending_show { return () }
+    let g = windows_switcher_grid(st) ?? return ()
+    let (rx, ry) = st.live.windows.rest ?? {
+        st.live.windows.rest = .Some((px, py))
+        return ()
+    }
+    if rx >= 0.0 && (px - rx).abs() + (py - ry).abs() < SWITCHER_POINTER_SLOP { return () }
+    st.live.windows.rest = .Some((-1.0, -1.0))
+    if g.hit(px, py) is .Some(row) && row != st.live.windows.selected {
+        st.live.windows.selected = row
+        st.selected = row
+        st.dirty = true
+    }
+}
+
 priv fn app_windows_handle_key(mut st: LauncherState, mut vs: LauncherViewState, host: HostHandle, key: u32, mods: KeyMods, now_ns: u64) needs { AppServices, std.sys.Fs, std.sys.Clock } {
     let pin_mod = if st.platform.is_windows() { mods.alt && !mods.cmd && !mods.ctrl } else { mods.cmd }
     if pin_mod && (key == 'f' || key == '/') && st.live.windows.cmd_tab_hold {
@@ -304,6 +366,8 @@ priv fn app_windows_handle_key(mut st: LauncherState, mut vs: LauncherViewState,
         app_exec_window_action(mut st, host, RowActionKind.WinRefresh, now_ns)
     } else if mods.only_cmd() && key == 'w' {
         app_exec_window_action(mut st, host, RowActionKind.WinClose, now_ns)
+    } else if mods.only_cmd() && key == 'h' && windows_switcher_grid(st) is .Some {
+        app_windows_toggle_hidden(mut st, host, now_ns)
     } else if mods.only_cmd() && key == 'm' {
         app_exec_window_action(mut st, host, RowActionKind.WinMinimize, now_ns)
     } else if mods.only_cmd() && key == 's' && st.platform.is_macos() && !st.live.windows.cmd_tab_hold {
@@ -330,6 +394,7 @@ priv fn app_windows_handle_key(mut st: LauncherState, mut vs: LauncherViewState,
             }
         if next != cur {
             st.live.windows.selected = next
+            st.live.windows.rest = .None
             st.selected = next
             vs.hover_row = .None
             st.dirty = true

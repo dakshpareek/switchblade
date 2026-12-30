@@ -42,11 +42,10 @@ priv fn switcher_rows(count: u64, cols: u64) -> u64 { if count == 0 { 0 } else {
 priv fn windows_switcher_grid(st: LauncherState) -> Option<WindowSwitcherGrid> {
     let w = st.live.windows
     if !(st.mode is ViewMode.Windows) || !st.platform.is_macos() || !w.cmd_tab_hold
-        || w.same_app_pid != 0 || st.query.len() > 0 || w.filtered.len() == 0 {
+        || !w.grid || st.query.len() > 0 || w.filtered.len() == 0 {
         return .None
     }
-    let open: u64 = 0
-    while open < w.filtered.len() && !w.items[w.filtered[open]].tucked() { open = open + 1 }
+    let open = windows_open_count(w)
     match st.overrides.window_switcher_appearance {
         .List => .None
         .Icons => .Some(WindowSwitcherGrid.fit(open, w.filtered.len(), false))

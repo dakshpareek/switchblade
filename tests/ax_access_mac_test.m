@@ -91,6 +91,7 @@ _Atomic uint64_t g_active_host = 1;
 bool switchblade_desktop_is_headless(void) { return false; }
 uint64_t switchblade_desktop_live_host(uint64_t host) { return host; }
 void switchblade_desktop_notify_host(uint64_t host, int32_t menu) { (void)host; (void)menu; abort(); }
+void switchblade_desktop_notify_b(uint64_t host, int32_t menu, int32_t b) { (void)host; (void)menu; (void)b; abort(); }
 void *blood_mac_nswindow(uint64_t host) { (void)host; return NULL; }
 uint64_t blood_mac_set_shortcut_capture(uint64_t host, uint64_t enabled) { (void)host; return enabled; }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {

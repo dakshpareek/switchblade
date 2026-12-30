@@ -519,11 +519,42 @@ static void test_cmd_tab_off_by_default_and_roundtrip(void) {
     CHECK(sk_on_input(&c, &esc_up, false, false, 0, &fx) == SK_SWALLOW && (fx & SK_FX_CMD_TAB_SWALLOW));
     CHECK(sk_on_input(&c, &cmd_up, false, false, 0, &fx) == SK_PASS && fx == SK_FX_NONE);
 
-    // Mouse click disarms Cmd-release commit.
+    // A click passes, and releasing Cmd still commits.
     CHECK(sk_on_input(&c, &tab_dn, false, false, 0, &fx) == SK_SWALLOW && c.cmd_tab_active);
     SkInput click = { .kind = SK_IN_MOUSE_DOWN, .t_ns = 260 };
-    CHECK(sk_on_input(&c, &click, true, false, 0, &fx) == SK_PASS && !c.cmd_tab_active);
-    CHECK(sk_on_input(&c, &cmd_up, true, false, 0, &fx) == SK_PASS && fx == SK_FX_NONE);
+    CHECK(sk_on_input(&c, &click, true, false, 0, &fx) == SK_PASS && c.cmd_tab_active);
+    CHECK(sk_on_input(&c, &cmd_up, true, false, 0, &fx) == SK_PASS && fx == SK_FX_CMD_TAB_COMMIT);
+
+    // A held Tab says so.
+    SkInput tab_rep = tab_dn;
+    tab_rep.autorepeat = true;
+    CHECK(sk_on_input(&c, &tab_rep, true, false, 0, &fx) == SK_SWALLOW && (fx & SK_FX_CMD_TAB_REPEAT));
+
+    // Cmd+Q never reaches the app being left: dropped before the panel shows, handed to it after.
+    SkInput q_dn = { .kind = SK_IN_KEY_DOWN, .keycode = 12, .mods = SK_MOD_CMD, .t_ns = 300 };
+    SkInput q_up = { .kind = SK_IN_KEY_UP, .keycode = 12, .mods = SK_MOD_CMD, .t_ns = 310 };
+    CHECK(sk_on_input(&c, &q_dn, false, false, 0, &fx) == SK_SWALLOW && fx == SK_FX_CMD_TAB_SWALLOW);
+    CHECK(sk_on_input(&c, &q_up, false, false, 0, &fx) == SK_SWALLOW);
+    CHECK(sk_on_input(&c, &q_dn, true, false, 0, &fx) == SK_SWALLOW && fx == (SK_FX_CMD_TAB_KEY | SK_FX_CMD_TAB_SWALLOW));
+    CHECK(sk_on_input(&c, &q_up, true, false, 0, &fx) == SK_SWALLOW && sk_pending(&c) == 0);
+    // Arrows step before the panel shows. Cmd+Space and screenshots stay with macOS.
+    SkInput right = { .kind = SK_IN_KEY_DOWN, .keycode = SK_KEY_RIGHT, .mods = SK_MOD_CMD, .t_ns = 320 };
+    CHECK(sk_on_input(&c, &right, false, false, 0, &fx) == SK_SWALLOW && (fx & SK_FX_CMD_TAB_NEXT));
+    SkInput space = { .kind = SK_IN_KEY_DOWN, .keycode = SK_KEY_SPACE, .mods = SK_MOD_CMD, .t_ns = 330 };
+    CHECK(sk_on_input(&c, &space, true, false, 0, &fx) == SK_PASS);
+    SkInput shot = { .kind = SK_IN_KEY_DOWN, .keycode = 21, .mods = SK_MOD_CMD | SK_MOD_SHIFT, .t_ns = 340 };
+    CHECK(sk_on_input(&c, &shot, true, false, 0, &fx) == SK_PASS);
+    CHECK(sk_on_input(&c, &cmd_up, true, false, 0, &fx) == SK_PASS && (fx & SK_FX_CMD_TAB_COMMIT));
+    // With the gesture over, Cmd+Q is the app's again.
+    CHECK(sk_on_input(&c, &q_dn, false, false, 0, &fx) == SK_PASS && fx == SK_FX_NONE);
+    CHECK(sk_on_input(&c, &q_up, false, false, 0, &fx) == SK_PASS);
+
+    // Hiding the panel for one tap does not end the next one, already begun.
+    CHECK(sk_on_input(&c, &tab_dn, false, false, 0, &fx) == SK_SWALLOW);
+    sk_cmd_tab_hidden(&c, tab_dn.t_ns + 10uLL * MS);
+    CHECK(c.cmd_tab_active);
+    sk_cmd_tab_hidden(&c, tab_dn.t_ns + SK_CMD_TAB_FRESH_NS);
+    CHECK(!c.cmd_tab_active);
 
     // Disabling returns to full passthrough.
     sk_set_cmd_tab(&c, false);

@@ -94,6 +94,13 @@ pub struct WindowsState {
     pub pending_step: i64 = 0
     /// Deferred commit if Cmd was already released before the first enumeration finished.
     pub commit_on_ready: bool = false
+    /// Steps of the quick taps released before this one, all still waiting for the window list.
+    pub released_steps: Vec<i64> = []
+    /// Where the last of `released_steps` leads: cancelling the tap after it goes there. `pid` 0 is none.
+    pub base_wid: u64 = 0
+    pub base_pid: u64 = 0
+    /// Where the pointer rested when the selection last moved by key.
+    pub rest: Option<(f32, f32)> = .None
     /// Save-layout naming editor over the Switch Window list (macOS ⌘K).
     pub layout_ed: WinLayoutEditorState = WinLayoutEditorState {}
 }
@@ -223,40 +230,100 @@ priv fn windows_filter(items: Vec<OpenWindow>, query: str, same_app_pid: u64) ->
 pub fn OpenWindow.tucked(w: OpenWindow) -> bool { w.minimized || w.hidden_app }
 
 /// The grid's order: open windows by last use, then the window in front, then tucked ones.
-priv fn windows_grid_order(items: Vec<OpenWindow>) -> Vec<u64> {
+/// `same_app_pid` keeps one process when it is not 0.
+priv fn windows_grid_order(items: Vec<OpenWindow>, same_app_pid: u64) -> Vec<u64> {
     let out: Vec<u64> = []
     let current: Option<u64> = .None
     for i: u64 in 0..items.len() {
-        if items[i].tucked() { continue }
+        if items[i].tucked() || (same_app_pid != 0 && items[i].pid != same_app_pid) { continue }
         if current is .None && items[i].frontmost_app && items[i].on_screen { current = .Some(i) } else { out.push(i) }
     }
     if current is .Some(i) { out.push(i) }
     for i: u64 in 0..items.len() {
-        if items[i].tucked() { out.push(i) }
+        if items[i].tucked() && (same_app_pid == 0 || items[i].pid == same_app_pid) { out.push(i) }
     }
     out
 }
 
 @budget(max_heap_allocs: 0)
-priv fn windows_grid_held(w: WindowsState) -> bool { w.grid && w.cmd_tab_hold && w.same_app_pid == 0 }
+priv fn windows_grid_held(w: WindowsState) -> bool { w.grid && w.cmd_tab_hold }
 
 /// Rebuild `filtered` for `query`, in the order the active presentation shows.
 priv fn windows_refilter(mut w: WindowsState, query: str) {
     w.filtered = if windows_grid_held(w) && std.text.trim(query).len() == 0 {
-        windows_grid_order(w.items)
+        windows_grid_order(w.items, w.same_app_pid)
     } else {
         windows_filter(w.items, query, w.same_app_pid)
     }
 }
 
 /// The row `steps` Cmd+Tab presses select in a fresh gesture. A list starts from the window in front,
-/// which is its first row; the grid starts with the window used before it.
+/// which is its first row; the grid starts with the window used before it. Backwards, the grid starts
+/// with the open window used longest ago.
 priv fn windows_gesture_index(w: WindowsState, steps: i64) -> u64 {
     let count = w.filtered.len()
-    if steps <= 0 || !windows_grid_held(w) || count < 2 { return windows_step_index(0, count, steps) }
-    let first = w.items[w.filtered[0]]
-    let only_current = first.frontmost_app && first.on_screen && !first.tucked() && w.items[w.filtered[1]].tucked()
-    windows_step_index(if only_current { 1 } else { 0 }, count, steps - 1)
+    if steps == 0 || !windows_grid_held(w) || count < 2 { return windows_step_index(0, count, steps) }
+    let open = windows_open_count(w)
+    let current = open > 0 && w.items[w.filtered[open - 1]].frontmost_app && w.items[w.filtered[open - 1]].on_screen
+    if steps < 0 { return windows_step_index(if current { open - 1 } else { open }, count, steps) }
+    windows_step_index(if current && open == 1 { 1 } else { 0 }, count, steps - 1)
+}
+
+/// How many rows lead the grid's order before the tucked ones.
+@budget(max_heap_allocs: 0)
+priv fn windows_open_count(w: WindowsState) -> u64 {
+    let open: u64 = 0
+    while open < w.filtered.len() && !w.items[w.filtered[open]].tucked() { open = open + 1 }
+    open
+}
+
+/// Forget the gesture: what it waits for, filters by, and would go back to.
+@budget(max_heap_allocs: 0)
+pub fn WindowsState.end_gesture(mut w: WindowsState) {
+    w.cmd_tab_hold = false
+    w.show_after_ns = 0
+    w.pending_step = 0
+    w.commit_on_ready = false
+    w.same_app_pid = 0
+    w.released_steps.clear()
+    w.base_wid = 0
+    w.base_pid = 0
+    w.rest = .None
+}
+
+/// Play the taps released before the list arrived: each one moves its window to the front, as macOS
+/// would have, so the held tap counts from where the last one leads.
+priv fn windows_replay_released(mut w: WindowsState, query: str) {
+    for steps in w.released_steps.clone() {
+        windows_refilter(mut w, query)
+        if w.filtered.len() == 0 { break () }
+        let ix = w.filtered[windows_gesture_index(w, steps)]
+        let front = OpenWindow { frontmost_app: true, on_screen: true, minimized: false, hidden_app: false, ..w.items[ix].clone() }
+        w.base_wid = front.wid
+        w.base_pid = front.pid
+        let next: Vec<OpenWindow> = [front]
+        for i: u64 in 0..w.items.len() {
+            if i != ix { next.push(OpenWindow { frontmost_app: false, ..w.items[i].clone() }) }
+        }
+        w.items = next
+    }
+    w.released_steps.clear()
+}
+
+/// Select window `wid` again after `filtered` changed.
+@budget(max_heap_allocs: 0)
+priv fn windows_reselect(mut w: WindowsState, wid: u64) {
+    for i: u64 in 0..w.filtered.len() {
+        if w.items[w.filtered[i]].wid == wid { w.selected = i; return () }
+    }
+    w.selected = 0
+}
+
+/// After the selected window was tucked away, select the open one that took its place.
+@budget(max_heap_allocs: 0)
+priv fn windows_select_open(mut w: WindowsState) {
+    let open = windows_open_count(w)
+    if open > 0 && w.selected >= open { w.selected = open - 1 }
 }
 
 /// Cyclic selection step used by Cmd+Tab (+1) and Cmd+Shift+Tab (-1).
@@ -351,5 +418,5 @@ WIN\t108\t2003\tcom.apple.Notes\tNotes\t/System/Applications/Notes.app\tRelease 
 WIN\t109\t2006\tcom.apple.Music\tMusic\t/System/Applications/Music.app\tFocus playlist\t2\t8
 WIN\t110\t2007\tcom.apple.Photos\tPhotos\t/System/Applications/Photos.app\tLibrary\t2\t9
 ")
-    WindowsState { status: WindowsStatus.Ready, filtered: windows_grid_order(items), items, cmd_tab_hold: true, grid: true }
+    WindowsState { status: WindowsStatus.Ready, filtered: windows_grid_order(items, 0), items, cmd_tab_hold: true, grid: true }
 }

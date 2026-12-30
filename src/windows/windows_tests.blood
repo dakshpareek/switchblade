@@ -105,7 +105,7 @@ priv fn switcher_test_state(appearance: WindowSwitcherAppearance, count: u64, se
     st.visible = true
     let items: Vec<OpenWindow> = []
     for i: u64 in 0..count { items.push(OpenWindow { wid: 200 + i, pid: 3000 + i, app: "Safari", title: "Window $i" }) }
-    st.live.windows = WindowsState { status: WindowsStatus.Ready, filtered: windows_grid_order(items), items, selected, cmd_tab_hold: true, grid: true }
+    st.live.windows = WindowsState { status: WindowsStatus.Ready, filtered: windows_grid_order(items, 0), items, selected, cmd_tab_hold: true, grid: true }
     st.selected = selected
     st
 }
@@ -144,7 +144,7 @@ test "switcher grid puts the last used window first, the current one last, and m
     assert wids == [102, 103, 104, 105, 106, 107, 101, 108, 109, 110]
     assert windows_gesture_index(demo, 1) == 0
     assert windows_gesture_index(demo, 2) == 1
-    assert windows_gesture_index(demo, -1) == 9
+    assert windows_gesture_index(demo, -1) == 5
     let lone = WindowsState {
         items: [
             OpenWindow { wid: 1, frontmost_app: true, on_screen: true },

@@ -296,7 +296,7 @@ test "leaving a result view through Search Files or the window switcher gives th
             st.overrides.cmd_tab_switcher = true
             app_ai_launch(mut st, mut vs, host, explain, "", 3000)
             assert app_ai_result_open(st)
-            app_cmd_tab_step(mut st, mut vs, host, 1, false, 4000)
+            app_cmd_tab_step(mut st, mut vs, host, 1, false, false, 4000)
             assert st.mode is ViewMode.Windows && !app_ai_result_open(st)
             assert st.chat.turns[0].user_prompt == "Earlier question"
         }

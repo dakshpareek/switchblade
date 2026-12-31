@@ -18,6 +18,7 @@
 #import <Carbon/Carbon.h>
 #import <ApplicationServices/ApplicationServices.h>
 #include <dispatch/dispatch.h>
+#include <os/log.h>
 #include <mach/mach_time.h>
 #include <pthread/qos.h>
 #include <pthread.h>
@@ -40,6 +41,7 @@ static SkCore             g_sk = { .hot_key = SK_NO_KEY };
 // The detached tap thread alone owns the port. Lifecycle requests never wait on
 // WindowServer or join a thread that may itself be waiting for the main queue.
 static _Atomic uint64_t   g_sk_retry;
+static uint64_t           g_sk_retry_wait; // Tap thread only.
 static _Atomic bool       g_sk_trusted;
 static id                 g_sk_click_obs;
 static _Atomic bool       g_sk_running = false;
@@ -99,10 +101,32 @@ static _Atomic uint64_t g_sk_safe_until;
 static _Atomic uint64_t g_sk_session;
 static uint64_t g_sk_confirmed_down;
 static uint64_t g_sk_missed_release;
+static _Atomic uint32_t g_sk_missed_tabs; // Cmd+Tab presses let through while the samples were late.
+
+// Why keys were left alone, for `log show`. Never which keys were typed.
+static os_log_t sk_log(void) {
+    static os_log_t log;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ log = os_log_create("com.anomaly.switchblade", "key-tap"); });
+    return log;
+}
+
+// Its own queue: the shared pool can be full of slow work just when a sample is due.
+static dispatch_queue_t sk_sample_queue(void) {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = g2_serial_queue("com.anomaly.switchblade.key-sample", QOS_CLASS_USER_INTERACTIVE); });
+    return q;
+}
 
 static void sk_sample_input(uint64_t session) {
     if (session != atomic_load(&g_sk_session)) return;
     uint64_t now = sk_now_ns();
+    uint64_t until = atomic_load(&g_sk_safe_until);
+    if (until && now >= until) {
+        os_log_error(sk_log(), "key-tap: input check late by %{public}llu ms, Cmd+Tab let through %{public}u times",
+                     (now - until) / NSEC_PER_MSEC, atomic_exchange(&g_sk_missed_tabs, 0));
+    }
     bool secure = IsSecureEventInputEnabled();
     pthread_mutex_lock(&g_sk_mu);
     uint64_t press = g_sk.hyper_held ? g_sk.hyper_down_ns : 0;
@@ -117,7 +141,7 @@ static void sk_sample_input(uint64_t session) {
     }
     atomic_store(&g_sk_safe_until, secure ? 0 : now + 500 * NSEC_PER_MSEC);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (press ? 50 : 200) * NSEC_PER_MSEC),
-                   dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                   sk_sample_queue(), ^{
         sk_sample_input(session);
     });
 }
@@ -262,7 +286,7 @@ static CGEventRef sk_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef 
     case kCGEventTapDisabledByUserInput:
         atomic_store(&g_sk_live, false);
         atomic_store(&g_sk_retry, tap_retry_deadline(atomic_load(&g_sk_retry), in.t_ns,
-                                                    type == kCGEventTapDisabledByTimeout));
+                                                    type == kCGEventTapDisabledByTimeout, &g_sk_retry_wait));
         return event;
     case kCGEventKeyDown: in.kind = SK_IN_KEY_DOWN; break;
     case kCGEventKeyUp: in.kind = SK_IN_KEY_UP; break;
@@ -290,6 +314,8 @@ static CGEventRef sk_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef 
     bool was_held = g_sk.hyper_held;
     if (g_sk.hyper_on && !switchblade_hyperkey_consuming()) sk_set_hyper(&g_sk, false, false, SK_QUICK_NONE);
     if (in.t_ns >= atomic_load(&g_sk_safe_until) || !switchblade_session_on_console()) {
+        if (atomic_load(&g_sk_safe_until) && g_sk.cmd_tab_enabled && in.kind == SK_IN_KEY_DOWN && in.keycode == SK_KEY_TAB &&
+            (in.mods & SK_MOD_CMD)) atomic_fetch_add(&g_sk_missed_tabs, 1);
         sk_hyper_reset(&g_sk);
         sk_cmd_tab_reset(&g_sk);
         sk_cancel(&g_sk);
@@ -373,6 +399,26 @@ static CGEventMask sk_event_mask(bool hyper) {
 
 static void sk_start(void);
 
+// The tap could not be made, or its port went away without a word from macOS: wait and try again as
+// after a timeout. Tap thread, with no tap installed.
+static void sk_retry_lost_tap(void) {
+    atomic_store(&g_sk_retry, tap_retry_deadline(atomic_load(&g_sk_retry), sk_now_ns(), true, &g_sk_retry_wait));
+}
+
+// Tap thread, last: lets go of the thread slot and books the next try. A machine slow enough to miss
+// the retry time on the way here still gets its tap back, at once.
+static void sk_finish_thread(const char *why) {
+    uint64_t retry = atomic_load(&g_sk_retry);
+    uint64_t now = sk_now_ns();
+    uint64_t wait = retry > now ? retry - now : 0;
+    if (why && retry == UINT64_MAX) os_log_error(sk_log(), "key-tap: off until relaunch (%{public}s)", why);
+    else if (why) os_log_error(sk_log(), "key-tap: off (%{public}s), next try in %{public}llu ms", why, wait / NSEC_PER_MSEC);
+    atomic_store(&g_sk_running, false);
+    if (retry == UINT64_MAX) return;
+    if (wait) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)wait), dispatch_get_main_queue(), ^{ sk_start(); });
+    else sk_start();
+}
+
 static void *sk_thread_main(void *arg) {
     (void)arg;
     pthread_setname_np("switchblade.summon-keys");
@@ -394,12 +440,13 @@ static void *sk_thread_main(void *arg) {
     CFRunLoopSourceRef src = tap ? CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) : NULL;
     if (!src) {
         if (tap) { CFMachPortInvalidate(tap); CFRelease(tap); }
-        atomic_store(&g_sk_running, false);
+        sk_retry_lost_tap();
+        sk_finish_thread("macOS refused it");
         return NULL;
     }
     uint64_t session = atomic_fetch_add(&g_sk_session, 1) + 1;
     atomic_store(&g_sk_safe_until, 0);
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ sk_sample_input(session); });
+    dispatch_async(sk_sample_queue(), ^{ sk_sample_input(session); });
     CFRunLoopAddSource(CFRunLoopGetCurrent(), src, kCFRunLoopCommonModes);
     atomic_store(&g_sk_live, true);
     bool reconfigure = false;
@@ -413,7 +460,10 @@ static void *sk_thread_main(void *arg) {
             if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.2, false) == kCFRunLoopRunFinished) break;
         }
     }
-    atomic_store(&g_sk_live, false);
+    // The callback clears `live` when macOS turns the tap off, and has booked the retry by then.
+    bool told = !atomic_exchange(&g_sk_live, false);
+    bool lost = !told && !reconfigure;
+    if (lost) sk_retry_lost_tap();
     atomic_fetch_add(&g_sk_session, 1);
     switchblade_hyperkey_on_tap(false);
     CGEventTapEnable(tap, false);
@@ -427,21 +477,19 @@ static void *sk_thread_main(void *arg) {
     pthread_mutex_unlock(&g_sk_mu);
     if (fx & SK_FX_PUMP) sk_request_pump();
 
-    uint64_t retry = atomic_load(&g_sk_retry);
-    atomic_store(&g_sk_running, false);
-    if (retry == UINT64_MAX) return NULL;
-    uint64_t now = sk_now_ns();
-    if (retry > now) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(retry - now)), dispatch_get_main_queue(), ^{ sk_start(); });
-    } else if (reconfigure) sk_start();
+    sk_finish_thread(reconfigure ? NULL : lost ? "connection lost" : "turned off by macOS");
     return NULL;
 }
 
 static void sk_start(void) {
     if (!sk_needed() || atomic_exchange(&g_sk_running, true)) return;
     pthread_t thread;
-    if (pthread_create(&thread, NULL, sk_thread_main, NULL) == 0) pthread_detach(thread);
-    else atomic_store(&g_sk_running, false);
+    if (pthread_create(&thread, NULL, sk_thread_main, NULL) == 0) {
+        pthread_detach(thread);
+        return;
+    }
+    atomic_store(&g_sk_running, false);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)TAP_COOLDOWN_NS), dispatch_get_main_queue(), ^{ sk_start(); });
 }
 
 static void sk_drop_capture(void) {

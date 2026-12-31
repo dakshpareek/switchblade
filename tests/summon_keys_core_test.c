@@ -1008,13 +1008,26 @@ static void test_hyper_chord_arms_summon_capture_and_skips_cmd_tab(void) {
 }
 
 static void test_disabled_tap_cannot_spin(void) {
-    uint64_t first = tap_retry_deadline(0, 1, true);
+    uint64_t wait = 0;
+    uint64_t first = tap_retry_deadline(0, 1, true, &wait);
     CHECK(first == 1 + TAP_COOLDOWN_NS);
-    CHECK(tap_retry_deadline(first, 2, true) == UINT64_MAX);
-    CHECK(tap_retry_deadline(first, first + MS, true) == UINT64_MAX);
-    CHECK(tap_retry_deadline(first, first + TAP_HEALTHY_NS, true) > first + TAP_HEALTHY_NS);
-    CHECK(tap_retry_deadline(0, 1, false) == UINT64_MAX);
-    CHECK(tap_retry_deadline(UINT64_MAX, first + TAP_HEALTHY_NS, true) == UINT64_MAX);
+
+    // Failing again right after each retry waits longer every time, and never gives up.
+    uint64_t due = first;
+    for (uint64_t want = 2 * TAP_COOLDOWN_NS, i = 0; i < 100; i++, want *= 2) {
+        if (want > TAP_COOLDOWN_MAX_NS) want = TAP_COOLDOWN_MAX_NS;
+        uint64_t next = tap_retry_deadline(due, due + MS, true, &wait);
+        CHECK(next == due + MS + want);
+        due = next;
+    }
+
+    // A healthy minute starts over from the short wait.
+    uint64_t later = due + TAP_HEALTHY_NS;
+    CHECK(tap_retry_deadline(due, later, true, &wait) == later + TAP_COOLDOWN_NS);
+
+    // A disable the user asked for is final.
+    CHECK(tap_retry_deadline(0, 1, false, &wait) == UINT64_MAX);
+    CHECK(tap_retry_deadline(UINT64_MAX, later, true, &wait) == UINT64_MAX);
 }
 
 int main(void) {

@@ -46,6 +46,7 @@ static CFDictionaryRef fake_session_dict(void) {
 }
 @end
 static CGEventType disable_reason;
+static bool refuse_tap, drop_port;
 static CGEventMask mask_seen;
 
 static bool probe(void) {
@@ -99,6 +100,12 @@ static CFMachPortRef fake_tap(CGEventTapOptions options, CGEventMask mask, CGEve
     assert(CFRunLoopGetCurrent() != CFRunLoopGetMain());
     mask_seen = mask;
     installs++;
+    if (refuse_tap) return NULL;
+    if (drop_port) {
+        CFMachPortRef port = CFMachPortCreate(NULL, no_messages, NULL, NULL);
+        CFRunLoopPerformBlock(CFRunLoopGetCurrent(), kCFRunLoopDefaultMode, ^{ CFMachPortInvalidate(port); });
+        return port;
+    }
     if (disable_reason) CFRunLoopPerformBlock(CFRunLoopGetCurrent(), kCFRunLoopDefaultMode, ^{
         // Disabled notifications ignore both opaque arguments.
         callback((CGEventTapProxy)&installs, disable_reason, (CGEventRef)&mask_seen, NULL);
@@ -106,6 +113,8 @@ static CFMachPortRef fake_tap(CGEventTapOptions options, CGEventMask mask, CGEve
     return CFMachPortCreate(NULL, no_messages, NULL, NULL);
 }
 
+// Long enough that no retry comes due inside `run_tap`.
+#define TAP_COOLDOWN_NS 400000000ull
 #define AXIsProcessTrusted() probe()
 #define AXIsProcessTrustedWithOptions(opts) ((void)(opts), probe())
 #define CGRequestPostEventAccess() (++requests, true)
@@ -184,6 +193,56 @@ static void run_tap(CGEventType reason) {
     assert(pthread_join(thread, NULL) == 0);
     assert(!atomic_load(&g_sk_running) && !atomic_load(&g_sk_live));
     assert(!sk_needed());
+}
+
+// Waits for the retry the last failed tap booked and proves a working tap follows it.
+static void expect_tap_back(void) {
+    disable_reason = 0;
+    refuse_tap = drop_port = false;
+    unsigned before = installs;
+    for (int i = 0; i < 200 && !atomic_load(&g_sk_live); i++) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
+    assert(atomic_load(&g_sk_live) && installs == before + 1);
+    atomic_store(&g_sk_hot_key, SK_NO_KEY);
+    for (int i = 0; i < 100 && atomic_load(&g_sk_running); i++) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
+    assert(!atomic_load(&g_sk_running));
+    atomic_store(&g_sk_hot_key, 49);
+}
+
+static void check_tap_comes_back(void) {
+    // Twice within a minute used to end it for the rest of the process.
+    for (int i = 0; i < 3; i++) {
+        run_tap(kCGEventTapDisabledByTimeout);
+        expect_tap_back();
+    }
+    atomic_store(&g_sk_retry, 0);
+    refuse_tap = true;
+    run_tap(0);
+    expect_tap_back();
+    atomic_store(&g_sk_retry, 0);
+    drop_port = true;
+    run_tap(0);
+    expect_tap_back();
+}
+
+// Late samples let Cmd+Tab through to macOS, and say so once.
+static void check_late_samples(void) {
+    CGEventRef tab = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)SK_KEY_TAB, true);
+    CGEventSetFlags(tab, kCGEventFlagMaskCommand);
+    atomic_store(&g_sk_live, true);
+    pthread_mutex_lock(&g_sk_mu);
+    sk_set_cmd_tab(&g_sk, true);
+    pthread_mutex_unlock(&g_sk_mu);
+    atomic_store(&g_sk_safe_until, 1);
+    assert(sk_tap_cb(NULL, kCGEventKeyDown, tab, NULL) == tab && atomic_load(&g_sk_missed_tabs) == 1);
+    uint64_t session = atomic_load(&g_sk_session);
+    sk_sample_input(session);
+    assert(atomic_load(&g_sk_missed_tabs) == 0 && atomic_load(&g_sk_safe_until) > sk_now_ns());
+    atomic_fetch_add(&g_sk_session, 1);
+    pthread_mutex_lock(&g_sk_mu);
+    sk_set_cmd_tab(&g_sk, false);
+    pthread_mutex_unlock(&g_sk_mu);
+    atomic_store(&g_sk_live, false);
+    CFRelease(tab);
 }
 
 static void check_posting(bool expected, unsigned count) {
@@ -437,6 +496,9 @@ int main(void) {
         atomic_store(&g_sk_cmd_tab_on, true);
         assert(sk_event_mask(false) == (mask_seen | CGEventMaskBit(kCGEventFlagsChanged)));
         atomic_store(&g_sk_cmd_tab_on, false);
+        check_tap_comes_back();
+        check_late_samples();
+        installs = 1;
         atomic_store(&g_sk_retry, 0);
         atomic_store(&g_sk_hyper_requested, true);
         run_tap(kCGEventTapDisabledByUserInput);

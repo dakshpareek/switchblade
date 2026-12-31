@@ -114,6 +114,7 @@ static CFRunLoopSourceRef g_snip_rl_src = NULL;
 static id               g_snip_ws_obs = nil;
 static uint64_t         g_snip_generation;
 static uint64_t         g_snip_retry;
+static uint64_t         g_snip_retry_wait;
 static bool             g_snip_installing;
 static void snip_teardown_on_main(void);
 static bool snip_install_on_main(void);
@@ -268,7 +269,8 @@ static CGEventRef snip_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGE
 
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
         snip_clear_buffer();
-        g_snip_retry = tap_retry_deadline(g_snip_retry, snip_now_ns(), type == kCGEventTapDisabledByTimeout);
+        g_snip_retry = tap_retry_deadline(g_snip_retry, snip_now_ns(), type == kCGEventTapDisabledByTimeout,
+                                          &g_snip_retry_wait);
         uint64_t generation = g_snip_generation;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != g_snip_generation) return;

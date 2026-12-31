@@ -151,7 +151,10 @@ Sandboxed `schema = 2` plugins run inside the launcher with no JIT and no WebVie
 - `summon_keys_mac.m` over `summon_keys_core.h`: summon key capture. An active HID event tap on its
   own thread holds the keys typed right after the summon hotkey and hands them to the panel once it
   is key (or back to the system, in order, if it never gets there), so a slow summon never sends
-  them to the app the user came from. The platform-free core is tested by
+  them to the app the user came from. When macOS turns the tap off for being slow, `tap_guard.h` books
+  a retry after 5 s, doubling up to 5 min while it keeps happening. Each time, and each Cmd+Tab let
+  through because the input check ran late, is logged under the `key-tap` category, never with the
+  keys typed. The platform-free core is tested by
   `scripts/test-summon-keys.sh` (plain, ASan+UBSan, TSan), which `src/app/summon_keys_tests.blood`
   runs.
 - `host_sec_tests.m` (with `host_sec_catalog_tests.m`, `host_sec_perm_tests.m`, `host_sec_speedtest_tests.m`, and
